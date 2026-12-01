@@ -1,34 +1,28 @@
 # Weather Agent
 
-Weather Agent takes a path to a local GGUF model. Its token limits are
-set in [weather_agent.cpp](weather_agent.cpp). Run these commands from the repository root:
+Ask for a forecast in plain English. A local GGUF model chooses a C++ tool to look up the city and fetch its forecast from Open-Meteo. A second tool handles standalone temperature conversions.
 
-```sh
-./build.sh --examples
-./build/juno_weather_agent /absolute/path/to/model.gguf
+Build and launch the example from the repository root. The [Weather Agent quickstart](../../README.md#run-the-weather-agent) includes the build commands, optional Conda setup, and a compatible model.
+
+## Try it
+
+At the Weather Agent prompt, ask for a forecast, then inspect the tool call.
+
+```text
+What's the weather in Seattle for five days?
+/activity
 ```
 
-Weather Agent enables [prompt cache retention](../../README.md#prompt-cache-retention) automatically.
+The activity report shows the arguments passed to `weather_forecast`, whether it succeeded, and how long the tool and model took. To try the conversion tool, ask **“Convert 18°C to Fahrenheit.”**
 
-Weather Agent streams formatted answers and adds completed tools to a live Activity
-summary. Repeated calls update the tool's count. The status line beneath the summary
-names the running tool and resumes the multilingual thinking animation when the tool
-finishes.
-Each reply ends with a local timestamp, timing, and the total prompt tokens reused
-across the model passes for that reply. A count of zero means those passes reused
-no prompt tokens.
-Use `/activity` to inspect individual model pass times and tool arguments, outcomes, and durations.
-Use `/reasoning` to toggle the display of reasoning emitted by the model during future turns.
-Use `/reasoning on` or `/reasoning off` to set it explicitly.
-Use `/help` to list commands. The agent keeps one recent turn when compacting.
-Use `/compact` to compact on demand or `/context` to see token usage, model limits, and
-the compaction threshold.
+## Conversations and memory
 
-In a terminal, type `/` and press Tab to list commands, or type a prefix such as
-`/hist` and press Tab to complete it. This uses the system libedit when available
-(included with the macOS SDK and available as `libedit-dev` on Debian and Ubuntu).
+Type `/sessions` to list saved conversations, then `/resume ID` to pick one up after a restart. Use `/new` for a fresh conversation. Sessions are stored in `~/.juno/sessions/weather/`.
 
-Weather Agent saves conversations in `~/.juno/sessions/weather/`. After restarting, use `/sessions` to see the 20 most recently updated conversations and `/sessions 2` to browse older ones. Use `/resume ID` to see recent exchanges and continue under the same ID. Use `/new` to start fresh or `/delete ID` to remove a saved conversation.
-[Local session recall #15](https://github.com/jabrennem/juno-agent-sdk/issues/15)
+To try memory across conversations, say **“Remember that I prefer forecasts in Fahrenheit.”** Start a new conversation and ask for a forecast. The agent can save preferences as Markdown in `~/.juno/memory/weather/`.
 
-Tool-capable models need a compatible chat template. Juno Agent Runtime uses the model’s template by default. Set `LlamaCppOptions::chat_template_override` to supply a known compatible template name.
+Use `/tools` to see available tools, `/context` to inspect token usage, and `/help` for the full command list. Type `/quit` to exit.
+
+## Adapt the example
+
+To add a tool, follow the forecast handler in [weather_agent.cpp](weather_agent.cpp). The tool registration declares the parameters. Its handler validates the arguments and returns the forecast. To change how the agent reports weather or remembers preferences, edit [weather-steering.md](weather-steering.md).
