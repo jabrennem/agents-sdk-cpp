@@ -1,5 +1,9 @@
 cmake_minimum_required(VERSION 3.20)
 
+if(POLICY CMP0135)
+    cmake_policy(SET CMP0135 NEW)
+endif()
+
 project(JunoAgentRuntime VERSION 0.1.0 LANGUAGES CXX)
 
 include(GNUInstallDirs)
@@ -56,10 +60,10 @@ if(NOT TARGET nlohmann_json::nlohmann_json)
         find_package(nlohmann_json CONFIG REQUIRED)
     else()
         include(FetchContent)
+        message(STATUS "Preparing nlohmann/json sources")
         FetchContent_Declare(nlohmann_json
-            GIT_REPOSITORY https://github.com/nlohmann/json.git
-            GIT_TAG 9cca280a4d0ccf0c08f47a99aa71d1b0e52f8d03
-            GIT_SHALLOW TRUE)
+            URL https://codeload.github.com/nlohmann/json/tar.gz/9cca280a4d0ccf0c08f47a99aa71d1b0e52f8d03
+            URL_HASH SHA256=0dbc5e40a01ff142e7e68c03e85247a4dcede2f592d12d3677dee3664d17975a)
         FetchContent_MakeAvailable(nlohmann_json)
     endif()
 endif()
@@ -77,12 +81,20 @@ if(JUNO_AGENT_ENABLE_LLAMA_CPP)
             find_package(Llama CONFIG REQUIRED)
         else()
             include(FetchContent)
+            message(STATUS "Preparing llama.cpp sources")
+            set(juno_llama_cpp_commit 7cf1c54a96d4e950ffa614b94babf762803a8de7)
             FetchContent_Declare(llama_cpp
-                GIT_REPOSITORY https://github.com/ggml-org/llama.cpp.git
-                GIT_TAG 7cf1c54a96d4e950ffa614b94babf762803a8de7
-                # This is a commit pin rather than a branch/tag. A shallow
-                # clone may contain the commit object but not its full tree.
-                GIT_PROGRESS TRUE)
+                URL https://codeload.github.com/ggml-org/llama.cpp/tar.gz/${juno_llama_cpp_commit}
+                URL_HASH SHA256=2d1b0329d13a43c579dcabe3b68858749d6494ce749e4521eaa03a8837e81898)
+            if(NOT FETCHCONTENT_SOURCE_DIR_LLAMA_CPP)
+                # The archive has no Git history. Keep the bundled build's version metadata.
+                if(NOT DEFINED LLAMA_BUILD_COMMIT)
+                    string(SUBSTRING "${juno_llama_cpp_commit}" 0 9 LLAMA_BUILD_COMMIT)
+                endif()
+                if(NOT DEFINED LLAMA_BUILD_NUMBER)
+                    set(LLAMA_BUILD_NUMBER 10972)
+                endif()
+            endif()
             set(LLAMA_BUILD_TESTS OFF CACHE BOOL "" FORCE)
             set(LLAMA_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
             set(LLAMA_BUILD_TOOLS ${JUNO_AGENT_BUILD_LLAMA_SERVER} CACHE BOOL "" FORCE)
@@ -146,10 +158,12 @@ if(JUNO_AGENT_BUILD_TESTS)
             find_package(Catch2 3 CONFIG REQUIRED)
         else()
             include(FetchContent)
+            message(STATUS "Preparing Catch2 sources")
             FetchContent_Declare(catch2
                 GIT_REPOSITORY https://github.com/catchorg/Catch2.git
                 GIT_TAG 9827c148c397289df17d3967692619a198032a24
-                GIT_SHALLOW TRUE)
+                GIT_SHALLOW TRUE
+                GIT_PROGRESS TRUE)
             FetchContent_MakeAvailable(catch2)
         endif()
     endif()

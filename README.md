@@ -42,12 +42,27 @@ commands. Output streams to stdout by default and can be redirected or disabled.
 ## Prerequisites
 
 - CMake 3.20 or newer.
-- A C++20 compiler: Apple Clang on macOS, or Clang/GCC on Linux.
+- A C++20 compiler: Apple Clang on macOS, or Clang/GCC on Linux. The default CMake build also uses `make`.
 - Git and network access when CMake is fetching dependencies.
 - libcurl development files when building the Weather Agent example.
 - A GGUF model to run the Weather Agent example or use `LlamaCppModel`.
 
 On macOS, llama.cpp selects Metal support when it is available. Linux defaults to CPU; configure llama.cpp’s own CMake options in a parent build if you need CUDA, Vulkan, or another accelerator.
+
+### Optional Conda setup
+
+`environment.yaml` provides CMake, Git, and libcurl for standalone SDK development.
+Install your platform's C++ toolchain separately, then create the environment and
+build the SDK and its tests with micromamba:
+
+```sh
+micromamba env create -f environment.yaml
+micromamba run -n juno-sdk-dev ./build.sh --test
+```
+
+Add `--examples` to also build the Weather Agent example.
+On the first build, `build.sh` shows download progress as CMake fetches
+dependencies from GitHub.
 
 ## Build
 
