@@ -15,7 +15,7 @@ The C++ Agents SDK is a C++20 library for giving a native app a tool-using agent
 The Weather Agent pairs a local model with a C++ tool that fetches live forecasts from Open-Meteo.
 
 ```sh
-git clone https://github.com/jabrennem/juno-agent-sdk.git agents-sdk-cpp
+git clone https://github.com/jabrennem/agents-sdk-cpp.git
 cd agents-sdk-cpp
 ```
 
