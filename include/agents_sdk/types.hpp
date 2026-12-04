@@ -1,5 +1,5 @@
 /** @file types.hpp
- *  @brief Defines types used in the Juno inference model.
+ *  @brief Defines types used in the SDK inference model.
  */
 
 #pragma once
@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 
-namespace juno::sdk {
+namespace agents_sdk {
 
 /** Represents the role of a message in a conversation. */
 enum class Role { System, User, Assistant, Tool };
@@ -119,7 +119,7 @@ struct AgentEvent {
 /** Callback type for handling events during inference. */
 using EventCallback = std::function<void(const AgentEvent &)>;
 
-/** Represents the result of a run in the Juno inference model. */
+/** Represents the result of a run in the SDK inference model. */
 struct RunResult {
   std::string final_text;
   std::vector<Message> messages;
@@ -130,4 +130,4 @@ struct RunResult {
   std::optional<std::size_t> reused_prompt_tokens{};
 };
 
-} // namespace juno::sdk
+} // namespace agents_sdk

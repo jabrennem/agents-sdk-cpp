@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <vector>
 
-namespace juno::sdk::detail {
+namespace agents_sdk::detail {
 namespace {
 
 enum class Style { Plain, Bold, Code };
@@ -243,4 +243,4 @@ void TerminalMarkdown::write_line(std::string_view raw) {
   output_ << '\n';
 }
 
-} // namespace juno::sdk::detail
+} // namespace agents_sdk::detail

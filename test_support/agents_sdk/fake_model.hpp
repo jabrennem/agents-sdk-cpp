@@ -6,9 +6,9 @@
 
 #include <vector>
 
-#include "juno_sdk/model.hpp"
+#include "agents_sdk/model.hpp"
 
-namespace juno::sdk {
+namespace agents_sdk {
 
 struct FakeStep {
   enum class Kind { Final, ToolCalls, Failure };
@@ -54,4 +54,4 @@ private:
   std::size_t prompt_overhead_tokens_{0};
 };
 
-} // namespace juno::sdk
+} // namespace agents_sdk

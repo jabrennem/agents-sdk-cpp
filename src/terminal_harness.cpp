@@ -1,4 +1,4 @@
-#include "juno_sdk/terminal_harness.hpp"
+#include "agents_sdk/terminal_harness.hpp"
 
 #include <algorithm>
 #include <array>
@@ -22,12 +22,12 @@
 #include <unistd.h>
 #endif
 
-#ifdef JUNO_AGENT_HAS_EDITLINE
+#ifdef AGENTS_SDK_HAS_EDITLINE
 #include <cstdio>
 #include <histedit.h>
 #endif
 
-namespace juno::sdk {
+namespace agents_sdk {
 namespace {
 
 constexpr std::string_view kAccent = "\033[34m";
@@ -335,19 +335,19 @@ class TerminalInput {
 public:
   TerminalInput(std::istream &input, const TerminalHarnessOptions &options, bool terminal)
       : input_(input), options_(options), terminal_(terminal) {
-#ifdef JUNO_AGENT_HAS_EDITLINE
+#ifdef AGENTS_SDK_HAS_EDITLINE
     if (!terminal)
       return;
 
     prompt_ = options.prompt;
-    auto *editor = el_init("juno", stdin, stdout, stderr);
+    auto *editor = el_init("agents-sdk", stdin, stdout, stderr);
     if (!editor)
       return;
     if (el_set(editor, EL_CLIENTDATA, this) == -1 ||
         el_set(editor, EL_PROMPT, &TerminalInput::prompt) == -1 ||
-        el_set(editor, EL_ADDFN, "juno-complete", "Complete a slash command",
+        el_set(editor, EL_ADDFN, "agents-sdk-complete", "Complete a slash command",
                &TerminalInput::complete) == -1 ||
-        el_set(editor, EL_BIND, "^I", "juno-complete", static_cast<const char *>(nullptr)) == -1) {
+        el_set(editor, EL_BIND, "^I", "agents-sdk-complete", static_cast<const char *>(nullptr)) == -1) {
       el_end(editor);
       return;
     }
@@ -356,7 +356,7 @@ public:
   }
 
   Expected<bool> read(std::string &line) {
-#ifdef JUNO_AGENT_HAS_EDITLINE
+#ifdef AGENTS_SDK_HAS_EDITLINE
     if (editor_) {
       std::cout.flush();
       int count = 0;
@@ -389,7 +389,7 @@ public:
   }
 
 private:
-#ifdef JUNO_AGENT_HAS_EDITLINE
+#ifdef AGENTS_SDK_HAS_EDITLINE
   static TerminalInput &state(EditLine *editor) {
     void *data = nullptr;
     el_get(editor, EL_CLIENTDATA, &data);
@@ -981,4 +981,4 @@ void TerminalHarness::report_error(std::string_view operation, const Error &erro
     write_colored(options_, kError, operation, ": ", detail::terminal_text(error.message)) << '\n';
 }
 
-} // namespace juno::sdk
+} // namespace agents_sdk

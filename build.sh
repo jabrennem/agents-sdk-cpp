@@ -2,8 +2,8 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BUILD_DIR="${JUNO_AGENT_BUILD_DIR:-${ROOT_DIR}/build}"
-BUILD_TYPE="${JUNO_AGENT_BUILD_TYPE:-Release}"
+BUILD_DIR="${AGENTS_SDK_BUILD_DIR:-${ROOT_DIR}/build}"
+BUILD_TYPE="${AGENTS_SDK_BUILD_TYPE:-Release}"
 CMAKE_BIN="${CMAKE_BIN:-cmake}"
 CTEST_BIN="${CTEST_BIN:-ctest}"
 
@@ -12,8 +12,8 @@ build_tests=OFF
 cmake_args=(
   "-DCMAKE_BUILD_TYPE=${BUILD_TYPE}"
   "-DFETCHCONTENT_QUIET=OFF"
-  "-DJUNO_AGENT_ENABLE_LLAMA_CPP=${JUNO_AGENT_ENABLE_LLAMA_CPP:-ON}"
-  "-DJUNO_AGENT_BUILD_LLAMA_SERVER=${JUNO_AGENT_BUILD_LLAMA_SERVER:-OFF}"
+  "-DAGENTS_SDK_ENABLE_LLAMA_CPP=${AGENTS_SDK_ENABLE_LLAMA_CPP:-ON}"
+  "-DAGENTS_SDK_BUILD_LLAMA_SERVER=${AGENTS_SDK_BUILD_LLAMA_SERVER:-OFF}"
 )
 
 while (( $# > 0 )); do
@@ -44,8 +44,8 @@ done
 
 "${CMAKE_BIN}" -S "${ROOT_DIR}" -B "${BUILD_DIR}" \
   "${cmake_args[@]}" \
-  -DJUNO_AGENT_BUILD_TESTS="${build_tests}" \
-  -DJUNO_AGENT_BUILD_EXAMPLES="${build_examples}"
+  -DAGENTS_SDK_BUILD_TESTS="${build_tests}" \
+  -DAGENTS_SDK_BUILD_EXAMPLES="${build_examples}"
 
 "${CMAKE_BIN}" --build "${BUILD_DIR}" --parallel
 
@@ -55,7 +55,7 @@ fi
 
 printf '\nBuilt SDK in %s\n' "${BUILD_DIR}"
 if [[ "${build_examples}" == ON ]]; then
-  printf 'Built Weather Agent example: %s/juno_weather_agent\n' "${BUILD_DIR}"
+  printf 'Built Weather Agent example: %s/weather_agent\n' "${BUILD_DIR}"
 fi
 if [[ "${build_tests}" == ON ]]; then
   printf 'SDK tests passed\n'

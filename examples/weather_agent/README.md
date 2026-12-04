@@ -17,9 +17,11 @@ The activity report shows the arguments passed to `weather_forecast`, whether it
 
 ## Conversations and memory
 
-Type `/sessions` to list saved conversations, then `/resume ID` to pick one up after a restart. Use `/new` for a fresh conversation. Sessions are stored in `~/.juno/sessions/weather/`.
+Type `/sessions` to list saved conversations, then `/resume ID` to pick one up after a restart. Use `/new` for a fresh conversation. Sessions are stored in `~/.weather-agent/sessions/`.
 
-To try memory across conversations, say **“Remember that I prefer forecasts in Fahrenheit.”** Start a new conversation and ask for a forecast. The agent can save preferences as Markdown in `~/.juno/memory/weather/`.
+To try memory across conversations, say **“Remember that I prefer forecasts in Fahrenheit.”** Start a new conversation and ask for a forecast. The agent can save preferences as Markdown in `~/.weather-agent/memory/`.
+
+If a new directory is absent, the example continues using the corresponding existing store under `~/.juno/sessions/weather/` or `~/.juno/memory/weather/`.
 
 Use `/tools` to see available tools, `/context` to inspect token usage, and `/help` for the full command list. Type `/quit` to exit.
 

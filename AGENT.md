@@ -2,8 +2,8 @@
 
 ## Project overview
 
-Juno Agent Runtime is a C++20 SDK for embedding a small tool-using agent loop in
-native applications. The public API lives under `include/juno_sdk`, the
+The C++ Agents SDK is a C++20 library for embedding a small tool-using agent loop in
+native applications. The public API lives under `include/agents_sdk`, the
 runtime implementation lives in `src`, and llama.cpp is an optional private
 implementation dependency. Keep the SDK usable without exposing llama.cpp in
 public headers. The JSON type used by the readable tool API is an intentional
@@ -22,22 +22,22 @@ Add `--examples` when a change affects the Weather Agent example.
 For a faster model-free test build, use:
 
 ```sh
-JUNO_AGENT_BUILD_DIR=build-test ./build.sh --test \
-  -DJUNO_AGENT_ENABLE_LLAMA_CPP=OFF
+AGENTS_SDK_BUILD_DIR=build-test ./build.sh --test \
+  -DAGENTS_SDK_ENABLE_LLAMA_CPP=OFF
 ```
 
 Useful environment variables are:
 
-- `JUNO_AGENT_BUILD_DIR` to select a build directory.
-- `JUNO_AGENT_BUILD_TYPE` to select the CMake build type.
+- `AGENTS_SDK_BUILD_DIR` to select a build directory.
+- `AGENTS_SDK_BUILD_TYPE` to select the CMake build type.
 - `CMAKE_BIN` and `CTEST_BIN` when those tools are not on `PATH`.
 
 When changing installation, exported targets, or public headers, also verify a
-consumer can use the installed package through `find_package(JunoAgentRuntime)`.
+consumer can use the installed package through `find_package(AgentsSDK)`.
 
 ## Code organization
 
-- `include/juno_sdk`: public SDK headers. Avoid leaking private model or
+- `include/agents_sdk`: public SDK headers. Avoid leaking private model or
   third-party implementation details here; intentionally public dependencies
   must be documented and exported correctly.
 - `src/agent.cpp`: conversation state, the inference loop, tool dispatch, and
@@ -51,7 +51,7 @@ consumer can use the installed package through `find_package(JunoAgentRuntime)`.
 
 ## Implementation conventions
 
-- Preserve C++20 compatibility and the `juno::sdk` namespace.
+- Preserve C++20 compatibility and the `agents_sdk` namespace.
 - Use RAII and value semantics. Prefer standard-library types in public APIs.
 - Report expected failures with `Expected<T>` and `Error`; reserve exceptions
   for truly exceptional boundaries. Tool-handler exceptions must remain

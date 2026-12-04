@@ -1,4 +1,4 @@
-#include "juno_sdk/memory.hpp"
+#include "agents_sdk/memory.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -7,7 +7,7 @@
 #include <sstream>
 #include <utility>
 
-namespace juno::sdk {
+namespace agents_sdk {
 namespace {
 
 class MarkdownMemoryStore final : public MemoryStore {
@@ -190,4 +190,4 @@ std::shared_ptr<MemoryStore> MemoryStore::create(const std::string &path) {
   return create(name.empty() ? "memory" : name, path);
 }
 
-} // namespace juno::sdk
+} // namespace agents_sdk

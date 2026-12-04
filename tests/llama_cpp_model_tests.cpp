@@ -11,14 +11,14 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include "juno_sdk/llama_cpp_model.hpp"
+#include "agents_sdk/llama_cpp_model.hpp"
 
 namespace {
 
-using namespace juno::sdk;
+using namespace agents_sdk;
 
 const char *local_model_path() {
-  const char *path = std::getenv("JUNO_TEST_GGUF");
+  const char *path = std::getenv("AGENTS_SDK_TEST_GGUF");
   REQUIRE(path != nullptr);
   return path;
 }
@@ -128,8 +128,8 @@ TEST_CASE("Hybrid llama cache restores state for matching prompts", "[.gguf][lla
 }
 
 TEST_CASE("Measure llama prompt cache time to first streamed token", "[.gguf][llama-cache-bench]") {
-  const char *retention_env = std::getenv("JUNO_BENCH_RETENTION");
-  const char *workload_env = std::getenv("JUNO_BENCH_WORKLOAD");
+  const char *retention_env = std::getenv("AGENTS_SDK_BENCH_RETENTION");
+  const char *workload_env = std::getenv("AGENTS_SDK_BENCH_WORKLOAD");
   const std::string_view retention = retention_env ? retention_env : "";
   const std::string_view workload = workload_env ? workload_env : "";
   REQUIRE((retention == "disabled" || retention == "recent"));

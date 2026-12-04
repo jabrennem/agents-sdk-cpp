@@ -5,10 +5,10 @@
 #include <optional>
 #include <string_view>
 
-#include "juno_sdk/expected.hpp"
-#include "juno_sdk/types.hpp"
+#include "agents_sdk/expected.hpp"
+#include "agents_sdk/types.hpp"
 
-namespace juno::sdk {
+namespace agents_sdk {
 
 struct SessionStoreOptions {
   std::filesystem::path directory;
@@ -45,4 +45,4 @@ private:
   std::filesystem::path directory_;
 };
 
-} // namespace juno::sdk
+} // namespace agents_sdk

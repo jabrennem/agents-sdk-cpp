@@ -4,7 +4,7 @@
 #include <string>
 #include <string_view>
 
-namespace juno::sdk::detail {
+namespace agents_sdk::detail {
 
 /** Display-width estimate for UTF-8 text. The terminal handles wide glyphs and long words. */
 std::size_t terminal_text_width(std::string_view text);
@@ -28,4 +28,4 @@ private:
   std::size_t fence_length_{};
 };
 
-} // namespace juno::sdk::detail
+} // namespace agents_sdk::detail

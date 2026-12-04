@@ -1,4 +1,4 @@
-name: juno-sdk-dev
+name: agents-sdk-cpp-dev
 channels:
   - conda-forge
   - nodefaults

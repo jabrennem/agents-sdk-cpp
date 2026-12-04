@@ -15,10 +15,10 @@
 
 #include <nlohmann/json.hpp>
 
-#include "juno_sdk/memory.hpp"
-#include "juno_sdk/model.hpp"
+#include "agents_sdk/memory.hpp"
+#include "agents_sdk/model.hpp"
 
-namespace juno::sdk {
+namespace agents_sdk {
 
 using JsonObject = nlohmann::json;
 
@@ -166,4 +166,4 @@ private:
   std::shared_ptr<MemoryManager> memory_;
 };
 
-} // namespace juno::sdk
+} // namespace agents_sdk

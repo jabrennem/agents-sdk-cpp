@@ -9,14 +9,14 @@
  *
  */
 
-#include "juno_sdk/llama_cpp_model.hpp"
+#include "agents_sdk/llama_cpp_model.hpp"
 
 #include <fstream>
 #include <mutex>
 #include <string_view>
 #include <utility>
 
-#if JUNO_AGENT_HAS_LLAMA_CPP
+#if AGENTS_SDK_HAS_LLAMA_CPP
 #include <algorithm>
 #include <chat.h>
 #include <cstdio>
@@ -28,7 +28,7 @@
 
 // The llama.cpp library is used for inference with GGUF models. It provides
 // functions for model loading, tokenization, and generation.
-namespace juno::sdk {
+namespace agents_sdk {
 
 // Implementation of the LlamaCppModel class, which manages inference sessions
 // using llama.cpp.
@@ -50,12 +50,12 @@ void write_backend_log(ggml_log_level level, const char *text, void *user_data) 
 }
 
 std::FILE *open_backend_log() {
-  const char *path = std::getenv("JUNO_LLAMA_LOG_PATH");
+  const char *path = std::getenv("AGENTS_SDK_LLAMA_LOG_PATH");
   if (!path || !*path)
     return nullptr;
   auto *file = std::fopen(path, "a");
   if (!file)
-    std::fprintf(stderr, "Juno: could not open llama.cpp log file '%s'\n", path);
+    std::fprintf(stderr, "Agents SDK: could not open llama.cpp log file '%s'\n", path);
   return file;
 }
 
@@ -77,7 +77,7 @@ void append_prompt_log(const std::string &path, const std::string &prompt) {
     return;
   std::ofstream output(path, std::ios::app);
   if (output)
-    output << "\n===== Juno prompt =====\n" << prompt << "\n===== End Juno prompt =====\n";
+    output << "\n===== Agents SDK prompt =====\n" << prompt << "\n===== End Agents SDK prompt =====\n";
 }
 
 // Returns the string representation of a Role enum value.
@@ -662,11 +662,11 @@ Expected<GenerationResponse> LlamaCppModel::generate(
   return response;
 }
 
-} // namespace juno::sdk
+} // namespace agents_sdk
 
 #else
 
-namespace juno::sdk {
+namespace agents_sdk {
 struct LlamaCppModel::Impl {};
 LlamaCppModel::LlamaCppModel(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
 LlamaCppModel::~LlamaCppModel() = default;
@@ -682,7 +682,7 @@ std::shared_ptr<LlamaCppModel> LlamaCppModel::create(LlamaCppOptions) {
   throw ModelError(
       Error{
           ErrorCode::ModelUnavailable,
-          "rebuild with JUNO_AGENT_ENABLE_LLAMA_CPP=ON to use llama.cpp"
+          "rebuild with AGENTS_SDK_ENABLE_LLAMA_CPP=ON to use llama.cpp"
       }
   );
 }
@@ -692,6 +692,6 @@ LlamaCppModel::generate(const GenerationRequest &, const EventCallback &, std::s
       Error{ErrorCode::ModelUnavailable, "llama.cpp support was not compiled into this build"}
   );
 }
-} // namespace juno::sdk
+} // namespace agents_sdk
 
 #endif

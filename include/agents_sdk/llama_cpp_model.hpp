@@ -14,9 +14,9 @@
 #include <memory>
 #include <string>
 
-#include "juno_sdk/model.hpp"
+#include "agents_sdk/model.hpp"
 
-namespace juno::sdk {
+namespace agents_sdk {
 
 /** Controls inference context retention between generations. */
 enum class PromptCacheRetention {
@@ -79,4 +79,4 @@ private:
   std::unique_ptr<Impl> impl_;
 };
 
-} // namespace juno::sdk
+} // namespace agents_sdk

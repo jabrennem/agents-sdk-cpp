@@ -1,8 +1,8 @@
-#include "juno_sdk/fake_model.hpp"
+#include "agents_sdk/fake_model.hpp"
 
 #include <utility>
 
-namespace juno::sdk {
+namespace agents_sdk {
 
 FakeStep FakeStep::final(std::string text, std::string reasoning) {
   FakeStep step;
@@ -85,4 +85,4 @@ void FakeModel::set_prompt_overhead_tokens(const std::size_t prompt_overhead_tok
   prompt_overhead_tokens_ = prompt_overhead_tokens;
 }
 
-} // namespace juno::sdk
+} // namespace agents_sdk

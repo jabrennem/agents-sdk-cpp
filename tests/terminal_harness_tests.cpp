@@ -7,8 +7,8 @@
 #include <stop_token>
 #include <utility>
 
-#include "juno_sdk/fake_model.hpp"
-#include "juno_sdk/juno_sdk.hpp"
+#include "agents_sdk/fake_model.hpp"
+#include "agents_sdk/agents_sdk.hpp"
 #include "../src/terminal_markdown.hpp"
 #include "../src/terminal_thinking_animation.hpp"
 
@@ -18,7 +18,7 @@
 #endif
 
 namespace {
-using namespace juno::sdk;
+using namespace agents_sdk;
 namespace fs = std::filesystem;
 
 class SessionDirectory {
@@ -26,7 +26,7 @@ public:
   SessionDirectory() {
     std::random_device random;
     do {
-      path = fs::temp_directory_path() / ("juno-sessions-test-" + std::to_string(random()));
+      path = fs::temp_directory_path() / ("agents-sdk-sessions-test-" + std::to_string(random()));
     } while (!fs::create_directory(path));
   }
 

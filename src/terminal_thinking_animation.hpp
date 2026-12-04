@@ -4,7 +4,7 @@
 #include <cstddef>
 #include <string_view>
 
-namespace juno::sdk::detail {
+namespace agents_sdk::detail {
 
 class TerminalThinkingAnimation {
 public:
@@ -72,4 +72,4 @@ private:
   std::size_t dots_{};
 };
 
-} // namespace juno::sdk::detail
+} // namespace agents_sdk::detail

@@ -3,10 +3,10 @@
 #include <iostream>
 #include <optional>
 
-#include "juno_sdk/agent.hpp"
-#include "juno_sdk/session_store.hpp"
+#include "agents_sdk/agent.hpp"
+#include "agents_sdk/session_store.hpp"
 
-namespace juno::sdk {
+namespace agents_sdk {
 
 struct TerminalHarnessOptions {
   Agent agent;
@@ -72,4 +72,4 @@ private:
   std::size_t next_thinking_frame_{};
 };
 
-} // namespace juno::sdk
+} // namespace agents_sdk

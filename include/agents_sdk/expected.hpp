@@ -13,9 +13,9 @@
 #include <utility>
 #include <variant>
 
-namespace juno::sdk {
+namespace agents_sdk {
 
-/** Error codes for the Juno inference model. */
+/** Error codes for the SDK inference model. */
 enum class ErrorCode {
   InvalidConfiguration,
   ModelUnavailable,
@@ -29,7 +29,7 @@ enum class ErrorCode {
   SessionStorageFailed,
 };
 
-/** Represents an error in the Juno inference model. */
+/** Represents an error in the SDK inference model. */
 struct Error {
   ErrorCode code;
   std::string message;
@@ -96,4 +96,4 @@ inline Error make_unexpected(Error error) {
   return error;
 }
 
-}  // namespace juno::sdk
+}  // namespace agents_sdk

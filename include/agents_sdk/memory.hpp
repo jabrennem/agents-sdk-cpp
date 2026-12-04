@@ -1,9 +1,9 @@
 /**
  * @file memory.hpp
- * @brief Memory management interfaces for the Juno SDK.
+ * @brief Memory management interfaces for the C++ Agents SDK.
  *
  * This file defines the interfaces and classes related to memory management
- * within the Juno SDK. It includes definitions for memory entries, memory
+ * within the C++ Agents SDK. It includes definitions for memory entries, memory
  * stores, and the memory manager that orchestrates memory operations.
  *
  * The MemoryManager class exposes constrained Markdown file operations across
@@ -12,7 +12,7 @@
  * The MemoryStore interface allows for different implementations of memory storage,
  * enabling flexibility in how memories are persisted and retrieved.
  *
- * @note This file is part of the Juno SDK project and is intended for use
+ * @note This file is part of the C++ Agents SDK project and is intended for use
  *       within that context. It relies on the nlohmann::json library for JSON
  *       handling and the Expected class for error handling.
  *
@@ -25,9 +25,9 @@
 #include <string_view>
 #include <vector>
 
-#include "juno_sdk/expected.hpp"
+#include "agents_sdk/expected.hpp"
 
-namespace juno::sdk {
+namespace agents_sdk {
 
 struct MemoryStoreOptions {
   std::string name;
@@ -94,4 +94,4 @@ private:
   MemoryManagerOptions options_;
 };
 
-} // namespace juno::sdk
+} // namespace agents_sdk

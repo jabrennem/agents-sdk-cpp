@@ -8,12 +8,23 @@
 
 #include <curl/curl.h>
 
-#include "juno_sdk/juno_sdk.hpp"
+#include "agents_sdk/agents_sdk.hpp"
 
 namespace {
 
 constexpr std::size_t kContextSize = 4096;
 constexpr std::size_t kGenerationTokens = 512;
+
+std::filesystem::path weather_data_directory(const std::filesystem::path &home,
+                                             const char *store) {
+  const auto directory = home / ".weather-agent" / store;
+  const auto legacy_directory = home / ".juno" / store / "weather";
+  std::error_code error;
+  if (!std::filesystem::exists(directory, error) && !error
+      && std::filesystem::is_directory(legacy_directory, error))
+    return legacy_directory;
+  return directory;
+}
 
 // Define structures to hold location and weather forecast data
 
@@ -40,11 +51,11 @@ size_t write_response(char *data, size_t size, size_t count, void *user_data) {
 }
 
 // Fetch JSON data from a given URL using libcurl
-juno::sdk::Expected<juno::sdk::JsonObject> get_json(const std::string &url) {
+agents_sdk::Expected<agents_sdk::JsonObject> get_json(const std::string &url) {
   CURL *curl = curl_easy_init();
   if (!curl)
-    return juno::sdk::Error{
-        juno::sdk::ErrorCode::ToolExecutionFailed, "could not initialize HTTP client"
+    return agents_sdk::Error{
+        agents_sdk::ErrorCode::ToolExecutionFailed, "could not initialize HTTP client"
     };
 
   std::string response;
@@ -60,39 +71,39 @@ juno::sdk::Expected<juno::sdk::JsonObject> get_json(const std::string &url) {
   curl_easy_cleanup(curl);
 
   if (result != CURLE_OK)
-    return juno::sdk::Error{
-        juno::sdk::ErrorCode::ToolExecutionFailed,
+    return agents_sdk::Error{
+        agents_sdk::ErrorCode::ToolExecutionFailed,
         std::string{"weather request failed: "} + curl_easy_strerror(result)
     };
   if (status < 200 || status >= 300)
-    return juno::sdk::Error{
-        juno::sdk::ErrorCode::ToolExecutionFailed,
+    return agents_sdk::Error{
+        agents_sdk::ErrorCode::ToolExecutionFailed,
         "weather service returned HTTP " + std::to_string(status)
     };
 
   try {
-    return juno::sdk::JsonObject::parse(response);
-  } catch (const juno::sdk::JsonObject::exception &error) {
-    return juno::sdk::Error{
-        juno::sdk::ErrorCode::ToolExecutionFailed,
+    return agents_sdk::JsonObject::parse(response);
+  } catch (const agents_sdk::JsonObject::exception &error) {
+    return agents_sdk::Error{
+        agents_sdk::ErrorCode::ToolExecutionFailed,
         std::string{"weather service returned invalid JSON: "} + error.what()
     };
   }
 }
 
 // Geocode a city name to get its latitude, longitude, and timezone
-juno::sdk::Expected<Location> geocode_city(const std::string &city) {
+agents_sdk::Expected<Location> geocode_city(const std::string &city) {
   CURL *curl = curl_easy_init();
   if (!curl)
-    return juno::sdk::Error{
-        juno::sdk::ErrorCode::ToolExecutionFailed, "could not initialize HTTP client"
+    return agents_sdk::Error{
+        agents_sdk::ErrorCode::ToolExecutionFailed, "could not initialize HTTP client"
     };
 
   char *encoded = curl_easy_escape(curl, city.c_str(), 0);
   if (!encoded) {
     curl_easy_cleanup(curl);
-    return juno::sdk::Error{
-        juno::sdk::ErrorCode::ToolExecutionFailed, "could not encode city name"
+    return agents_sdk::Error{
+        agents_sdk::ErrorCode::ToolExecutionFailed, "could not encode city name"
     };
   }
   const std::string url = "https://geocoding-api.open-meteo.com/v1/search?name="
@@ -104,7 +115,7 @@ juno::sdk::Expected<Location> geocode_city(const std::string &city) {
   if (!result)
     return result.error();
   if (!result.value().contains("results") || result.value()["results"].empty())
-    return juno::sdk::Error{juno::sdk::ErrorCode::ToolExecutionFailed, "could not find that city"};
+    return agents_sdk::Error{agents_sdk::ErrorCode::ToolExecutionFailed, "could not find that city"};
 
   const auto &match = result.value()["results"].front();
   return Location{
@@ -116,7 +127,7 @@ juno::sdk::Expected<Location> geocode_city(const std::string &city) {
 }
 
 // Fetch the weather forecast for a given location and number of days
-juno::sdk::Expected<WeatherForecast> fetch_forecast(const Location &location, int days) {
+agents_sdk::Expected<WeatherForecast> fetch_forecast(const Location &location, int days) {
   std::ostringstream url;
   url << "https://api.open-meteo.com/v1/forecast?latitude=" << location.latitude
       << "&longitude=" << location.longitude << "&current=temperature_2m,weather_code"
@@ -136,9 +147,9 @@ juno::sdk::Expected<WeatherForecast> fetch_forecast(const Location &location, in
         .low_temperature = daily.at("temperature_2m_min").at(0),
         .weather_code = current.at("weather_code")
     };
-  } catch (const juno::sdk::JsonObject::exception &error) {
-    return juno::sdk::Error{
-        juno::sdk::ErrorCode::ToolExecutionFailed,
+  } catch (const agents_sdk::JsonObject::exception &error) {
+    return agents_sdk::Error{
+        agents_sdk::ErrorCode::ToolExecutionFailed,
         std::string{"weather response was missing expected data: "} + error.what()
     };
   }
@@ -146,7 +157,7 @@ juno::sdk::Expected<WeatherForecast> fetch_forecast(const Location &location, in
 
 enum class TemperatureUnit { Celsius, Fahrenheit };
 
-std::optional<TemperatureUnit> parse_temperature_unit(const juno::sdk::JsonObject &value) {
+std::optional<TemperatureUnit> parse_temperature_unit(const agents_sdk::JsonObject &value) {
   if (value == "celsius")
     return TemperatureUnit::Celsius;
   if (value == "fahrenheit")
@@ -181,7 +192,7 @@ std::string format_forecast(const WeatherForecast &forecast, TemperatureUnit uni
   return output.str();
 }
 
-juno::sdk::ToolResult conversion_tool_handler(const juno::sdk::JsonObject &params) {
+agents_sdk::ToolResult conversion_tool_handler(const agents_sdk::JsonObject &params) {
   if (!params.contains("temperature_value") || !params["temperature_value"].is_number())
     return {false, "temperature_value must be a number."};
   const auto source = params.find("source_unit");
@@ -201,7 +212,7 @@ juno::sdk::ToolResult conversion_tool_handler(const juno::sdk::JsonObject &param
 }
 
 // Callback function for the weather_forecast tool
-juno::sdk::ToolResult weather_forecast_tool_handler(const juno::sdk::JsonObject &params) {
+agents_sdk::ToolResult weather_forecast_tool_handler(const agents_sdk::JsonObject &params) {
   // Determine the city to fetch the forecast for
   std::string city;
   if (params.contains("city") && params["city"].is_string())
@@ -254,24 +265,25 @@ int main(int argc, char **argv) {
   }
 
   // Load the LLaMA.cpp model
-  auto model = juno::sdk::LlamaCppModel::create({
+  auto model = agents_sdk::LlamaCppModel::create({
       .model_path = argv[1],
       .context_size = kContextSize,
-      .prompt_cache_retention = juno::sdk::PromptCacheRetention::MostRecentPrompt,
+      .prompt_cache_retention = agents_sdk::PromptCacheRetention::MostRecentPrompt,
   });
 
   // Keep durable weather preferences and recurring locations in an inspectable Markdown store.
-  auto recent_forecasts_store = juno::sdk::MemoryStore::create({
+  const char *home = std::getenv("HOME");
+  auto recent_forecasts_store = agents_sdk::MemoryStore::create({
       .name = "weather",
-      .path = "~/.juno/memory/weather",
+      .path = weather_data_directory(home && *home ? home : "~", "memory").string(),
       .description = "Recent cities, weather preferences, and recurring weather requests.",
   });
-  auto weather_memory = juno::sdk::MemoryManager::create({
+  auto weather_memory = agents_sdk::MemoryManager::create({
       .stores = {recent_forecasts_store},
   });
 
   // Create a tool for fetching the weather forecast
-  auto forecast_tool = juno::sdk::Tool::create(
+  auto forecast_tool = agents_sdk::Tool::create(
       {.name = "weather_forecast",
        .description = "Get a city's forecast with current, high, and low temperatures in the "
                       "requested temperature unit.",
@@ -293,7 +305,7 @@ int main(int argc, char **argv) {
   );
 
   // Create a tool for converting temperatures between Celsius and Fahrenheit
-  auto conversion_tool = juno::sdk::Tool::create(
+  auto conversion_tool = agents_sdk::Tool::create(
       {.name = "temperature_unit_conversion",
        .description = "Convert a supplied temperature between Celsius and Fahrenheit for a "
                       "standalone conversion request.",
@@ -312,12 +324,12 @@ int main(int argc, char **argv) {
   );
 
   // Load steering files
-  auto steering = juno::sdk::Steering::create({
+  auto steering = agents_sdk::Steering::create({
       .files = {"examples/weather_agent/weather-steering.md"},
   });
 
   // Create an agent that uses the model and the weather forecast tool
-  auto weather_agent = juno::sdk::Agent::create({
+  auto weather_agent = agents_sdk::Agent::create({
       .model = model,
       .system_prompt =
           "You are WeatherAgent. Answer weather questions concisely using the available tools "
@@ -327,18 +339,18 @@ int main(int argc, char **argv) {
           "requests to convert a supplied temperature.",
       .steering = steering,
       .generation = {.max_tokens = kGenerationTokens},
-      .reasoning_effort = juno::sdk::ReasoningEffort::Low,
+      .reasoning_effort = agents_sdk::ReasoningEffort::Low,
       .max_inference_turns = 6,
       .compaction = {.max_context_percent = 75.0F, .preserve_recent_turns = 1},
       .tools = {forecast_tool, conversion_tool},
       .memory = weather_memory,
   });
 
-  // Optionally enable saved sessions in ~/.juno/sessions/weather
-  std::optional<juno::sdk::SessionStore> sessions;
-  if (const char *home = std::getenv("HOME"); home && *home) {
-    auto store = juno::sdk::SessionStore::create({
-        .directory = std::filesystem::path(home) / ".juno/sessions/weather",
+  // Enable saved sessions when a home directory is available.
+  std::optional<agents_sdk::SessionStore> sessions;
+  if (home && *home) {
+    auto store = agents_sdk::SessionStore::create({
+        .directory = weather_data_directory(home, "sessions"),
     });
     if (store)
       sessions = std::move(store.value());
@@ -347,14 +359,14 @@ int main(int argc, char **argv) {
   }
 
   // Create a harness to run the interactive Weather Agent example
-  auto harness = juno::sdk::TerminalHarness::create({
+  auto harness = agents_sdk::TerminalHarness::create({
       .agent = std::move(weather_agent),
       .show_tools = true,
       .prompt = "> ",
       .banner = "Weather Agent",
       .help = "Ask for a weather forecast for any city.\n"
               "Example: What's the weather in Seattle for five days?",
-      .compaction = juno::sdk::CompactionOptions{
+      .compaction = agents_sdk::CompactionOptions{
           .preserve_recent_turns = 1,
           .focus = "Preserve user preferences and recent weather context.",
       },

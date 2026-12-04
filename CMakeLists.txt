@@ -4,35 +4,35 @@ if(POLICY CMP0135)
     cmake_policy(SET CMP0135 NEW)
 endif()
 
-project(JunoAgentRuntime VERSION 0.1.0 LANGUAGES CXX)
+project(AgentsSDK VERSION 0.1.0 LANGUAGES CXX)
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 
-option(JUNO_AGENT_BUILD_TESTS "Build Juno Agent Runtime SDK unit tests" OFF)
-option(JUNO_AGENT_BUILD_EXAMPLES "Build the Weather Agent example" OFF)
-option(JUNO_AGENT_ENABLE_LLAMA_CPP "Build the in-process llama.cpp model" ON)
-option(JUNO_AGENT_FETCH_DEPS "Fetch third-party dependencies when needed" ON)
-option(JUNO_AGENT_BUILD_LLAMA_SERVER "Build llama.cpp's local HTTP server" OFF)
+option(AGENTS_SDK_BUILD_TESTS "Build C++ Agents SDK unit tests" OFF)
+option(AGENTS_SDK_BUILD_EXAMPLES "Build the Weather Agent example" OFF)
+option(AGENTS_SDK_ENABLE_LLAMA_CPP "Build the in-process llama.cpp model" ON)
+option(AGENTS_SDK_FETCH_DEPS "Fetch third-party dependencies when needed" ON)
+option(AGENTS_SDK_BUILD_LLAMA_SERVER "Build llama.cpp's local HTTP server" OFF)
 
-add_library(juno_agent_runtime SHARED
+add_library(agents_sdk SHARED
     src/agent.cpp
     src/terminal_harness.cpp
     src/terminal_markdown.cpp
     src/memory.cpp
     src/session_store.cpp
     src/llama_cpp_model.cpp)
-add_library(Juno::Agent ALIAS juno_agent_runtime)
-set_target_properties(juno_agent_runtime PROPERTIES EXPORT_NAME Agent)
+add_library(AgentsSDK::AgentsSDK ALIAS agents_sdk)
+set_target_properties(agents_sdk PROPERTIES EXPORT_NAME AgentsSDK)
 
 find_package(Threads REQUIRED)
-target_link_libraries(juno_agent_runtime PRIVATE Threads::Threads)
-target_compile_features(juno_agent_runtime PUBLIC cxx_std_20)
-target_include_directories(juno_agent_runtime
+target_link_libraries(agents_sdk PRIVATE Threads::Threads)
+target_compile_features(agents_sdk PUBLIC cxx_std_20)
+target_include_directories(agents_sdk
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
         $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
-target_compile_definitions(juno_agent_runtime PRIVATE JUNO_AGENT_HAS_LLAMA_CPP=$<BOOL:${JUNO_AGENT_ENABLE_LLAMA_CPP}>)
+target_compile_definitions(agents_sdk PRIVATE AGENTS_SDK_HAS_LLAMA_CPP=$<BOOL:${AGENTS_SDK_ENABLE_LLAMA_CPP}>)
 
 # Use the system line editor when available. Scripted input needs no editor.
 if(UNIX)
@@ -43,20 +43,20 @@ if(UNIX)
     check_cxx_source_compiles([=[
         #include <histedit.h>
         int main() {
-            EditLine *editor = el_init("juno", stdin, stdout, stderr);
+            EditLine *editor = el_init("agents-sdk", stdin, stdout, stderr);
             el_end(editor);
             return EL_PROMPT;
         }
-    ]=] JUNO_AGENT_HAS_EDITLINE)
+    ]=] AGENTS_SDK_HAS_EDITLINE)
     cmake_pop_check_state()
-    if(JUNO_AGENT_HAS_EDITLINE)
-        target_link_libraries(juno_agent_runtime PRIVATE edit)
-        target_compile_definitions(juno_agent_runtime PRIVATE JUNO_AGENT_HAS_EDITLINE=1)
+    if(AGENTS_SDK_HAS_EDITLINE)
+        target_link_libraries(agents_sdk PRIVATE edit)
+        target_compile_definitions(agents_sdk PRIVATE AGENTS_SDK_HAS_EDITLINE=1)
     endif()
 endif()
 
 if(NOT TARGET nlohmann_json::nlohmann_json)
-    if(NOT JUNO_AGENT_FETCH_DEPS)
+    if(NOT AGENTS_SDK_FETCH_DEPS)
         find_package(nlohmann_json CONFIG REQUIRED)
     else()
         include(FetchContent)
@@ -67,29 +67,29 @@ if(NOT TARGET nlohmann_json::nlohmann_json)
         FetchContent_MakeAvailable(nlohmann_json)
     endif()
 endif()
-get_target_property(JUNO_NLOHMANN_INCLUDE_DIRS
+get_target_property(AGENTS_SDK_NLOHMANN_INCLUDE_DIRS
     nlohmann_json::nlohmann_json INTERFACE_INCLUDE_DIRECTORIES)
-target_include_directories(juno_agent_runtime
+target_include_directories(agents_sdk
     PUBLIC
-        $<BUILD_INTERFACE:${JUNO_NLOHMANN_INCLUDE_DIRS}>
+        $<BUILD_INTERFACE:${AGENTS_SDK_NLOHMANN_INCLUDE_DIRS}>
         $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
-target_link_libraries(juno_agent_runtime PRIVATE nlohmann_json::nlohmann_json)
+target_link_libraries(agents_sdk PRIVATE nlohmann_json::nlohmann_json)
 
-if(JUNO_AGENT_ENABLE_LLAMA_CPP)
+if(AGENTS_SDK_ENABLE_LLAMA_CPP)
     if(NOT TARGET llama)
-        if(NOT JUNO_AGENT_FETCH_DEPS)
+        if(NOT AGENTS_SDK_FETCH_DEPS)
             find_package(Llama CONFIG REQUIRED)
         else()
             include(FetchContent)
             message(STATUS "Preparing llama.cpp sources")
-            set(juno_llama_cpp_commit 7cf1c54a96d4e950ffa614b94babf762803a8de7)
+            set(agents_sdk_llama_cpp_commit 7cf1c54a96d4e950ffa614b94babf762803a8de7)
             FetchContent_Declare(llama_cpp
-                URL https://codeload.github.com/ggml-org/llama.cpp/tar.gz/${juno_llama_cpp_commit}
+                URL https://codeload.github.com/ggml-org/llama.cpp/tar.gz/${agents_sdk_llama_cpp_commit}
                 URL_HASH SHA256=2d1b0329d13a43c579dcabe3b68858749d6494ce749e4521eaa03a8837e81898)
             if(NOT FETCHCONTENT_SOURCE_DIR_LLAMA_CPP)
                 # The archive has no Git history. Keep the bundled build's version metadata.
                 if(NOT DEFINED LLAMA_BUILD_COMMIT)
-                    string(SUBSTRING "${juno_llama_cpp_commit}" 0 9 LLAMA_BUILD_COMMIT)
+                    string(SUBSTRING "${agents_sdk_llama_cpp_commit}" 0 9 LLAMA_BUILD_COMMIT)
                 endif()
                 if(NOT DEFINED LLAMA_BUILD_NUMBER)
                     set(LLAMA_BUILD_NUMBER 10972)
@@ -97,64 +97,64 @@ if(JUNO_AGENT_ENABLE_LLAMA_CPP)
             endif()
             set(LLAMA_BUILD_TESTS OFF CACHE BOOL "" FORCE)
             set(LLAMA_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-            set(LLAMA_BUILD_TOOLS ${JUNO_AGENT_BUILD_LLAMA_SERVER} CACHE BOOL "" FORCE)
-            set(LLAMA_BUILD_SERVER ${JUNO_AGENT_BUILD_LLAMA_SERVER} CACHE BOOL "" FORCE)
+            set(LLAMA_BUILD_TOOLS ${AGENTS_SDK_BUILD_LLAMA_SERVER} CACHE BOOL "" FORCE)
+            set(LLAMA_BUILD_SERVER ${AGENTS_SDK_BUILD_LLAMA_SERVER} CACHE BOOL "" FORCE)
             set(LLAMA_BUILD_COMMON ON CACHE BOOL "" FORCE)
             set(LLAMA_SUBPROCESS OFF CACHE BOOL "" FORCE)
-            # Juno Agent Runtime is shared; embed static llama.cpp/ggml objects so an
+            # C++ Agents SDK is shared; embed static llama.cpp/ggml objects so an
             # installed SDK library does not point at its build tree.
-            set(JUNO_AGENT_PREVIOUS_BUILD_SHARED_LIBS "${BUILD_SHARED_LIBS}")
+            set(AGENTS_SDK_PREVIOUS_BUILD_SHARED_LIBS "${BUILD_SHARED_LIBS}")
             set(BUILD_SHARED_LIBS OFF)
             FetchContent_MakeAvailable(llama_cpp)
-            set(BUILD_SHARED_LIBS "${JUNO_AGENT_PREVIOUS_BUILD_SHARED_LIBS}")
+            set(BUILD_SHARED_LIBS "${AGENTS_SDK_PREVIOUS_BUILD_SHARED_LIBS}")
         endif()
     endif()
 
     if(NOT TARGET llama-common)
         message(FATAL_ERROR
-            "Juno Agent Runtime requires llama.cpp's llama-common target for Jinja chat-template options")
+            "C++ Agents SDK requires llama.cpp's llama-common target for Jinja chat-template options")
     endif()
 
     # Model dependencies stay private: the shared SDK library owns its
     # implementation linkage and keeps llama.cpp out of public headers.
     # Link through a build-tree file path so this private implementation detail
-    # is not emitted as a required target in JunoAgentRuntimeTargets.cmake.
-    add_dependencies(juno_agent_runtime llama llama-common llama-common-base)
-    target_link_libraries(juno_agent_runtime PRIVATE
+    # is not emitted as a required target in AgentsSDKTargets.cmake.
+    add_dependencies(agents_sdk llama llama-common llama-common-base)
+    target_link_libraries(agents_sdk PRIVATE
         "$<TARGET_FILE:llama-common>"
         "$<TARGET_FILE:llama-common-base>"
         "$<TARGET_FILE:llama>"
         "$<TARGET_GENEX_EVAL:llama,$<TARGET_PROPERTY:llama,INTERFACE_LINK_LIBRARIES>>")
-    target_include_directories(juno_agent_runtime PRIVATE
+    target_include_directories(agents_sdk PRIVATE
         "$<TARGET_PROPERTY:llama-common,INTERFACE_INCLUDE_DIRECTORIES>"
         "$<TARGET_PROPERTY:llama,INTERFACE_INCLUDE_DIRECTORIES>"
         "$<TARGET_PROPERTY:nlohmann_json::nlohmann_json,INTERFACE_INCLUDE_DIRECTORIES>")
 endif()
 
-if(JUNO_AGENT_BUILD_TESTS)
-    add_library(juno_sdk_test_support STATIC
+if(AGENTS_SDK_BUILD_TESTS)
+    add_library(agents_sdk_test_support STATIC
         test_support/fake_model.cpp)
-    add_library(Juno::AgentTestSupport ALIAS juno_sdk_test_support)
-    target_link_libraries(juno_sdk_test_support PUBLIC Juno::Agent)
-    target_include_directories(juno_sdk_test_support
+    add_library(AgentsSDK::TestSupport ALIAS agents_sdk_test_support)
+    target_link_libraries(agents_sdk_test_support PUBLIC AgentsSDK::AgentsSDK)
+    target_include_directories(agents_sdk_test_support
         PUBLIC
             $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/test_support>)
 endif()
 
-if(JUNO_AGENT_BUILD_EXAMPLES)
-    add_executable(juno_weather_agent
+if(AGENTS_SDK_BUILD_EXAMPLES)
+    add_executable(weather_agent
         examples/weather_agent/weather_agent.cpp)
-    target_link_libraries(juno_weather_agent PRIVATE
-        Juno::Agent
+    target_link_libraries(weather_agent PRIVATE
+        AgentsSDK::AgentsSDK
         nlohmann_json::nlohmann_json)
     find_package(CURL REQUIRED)
-    target_link_libraries(juno_weather_agent PRIVATE CURL::libcurl)
+    target_link_libraries(weather_agent PRIVATE CURL::libcurl)
 endif()
 
-if(JUNO_AGENT_BUILD_TESTS)
+if(AGENTS_SDK_BUILD_TESTS)
     enable_testing()
     if(NOT TARGET Catch2::Catch2WithMain)
-        if(NOT JUNO_AGENT_FETCH_DEPS)
+        if(NOT AGENTS_SDK_FETCH_DEPS)
             find_package(Catch2 3 CONFIG REQUIRED)
         else()
             include(FetchContent)
@@ -167,18 +167,18 @@ if(JUNO_AGENT_BUILD_TESTS)
             FetchContent_MakeAvailable(catch2)
         endif()
     endif()
-    add_executable(juno_sdk_tests tests/agent_tests.cpp tests/terminal_harness_tests.cpp)
-    if(JUNO_AGENT_ENABLE_LLAMA_CPP)
-        target_sources(juno_sdk_tests PRIVATE tests/llama_cpp_model_tests.cpp)
+    add_executable(agents_sdk_tests tests/agent_tests.cpp tests/terminal_harness_tests.cpp)
+    if(AGENTS_SDK_ENABLE_LLAMA_CPP)
+        target_sources(agents_sdk_tests PRIVATE tests/llama_cpp_model_tests.cpp)
     endif()
-    target_link_libraries(juno_sdk_tests PRIVATE
-        Juno::Agent
-        juno_sdk_test_support
+    target_link_libraries(agents_sdk_tests PRIVATE
+        AgentsSDK::AgentsSDK
+        agents_sdk_test_support
         Catch2::Catch2WithMain)
-    add_test(NAME juno_sdk_tests COMMAND juno_sdk_tests)
+    add_test(NAME agents_sdk_tests COMMAND agents_sdk_tests)
 endif()
 
-install(TARGETS juno_agent_runtime EXPORT JunoAgentRuntimeTargets
+install(TARGETS agents_sdk EXPORT AgentsSDKTargets
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
@@ -187,20 +187,20 @@ if(DEFINED nlohmann_json_SOURCE_DIR)
     install(DIRECTORY "${nlohmann_json_SOURCE_DIR}/single_include/nlohmann"
         DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 endif()
-install(EXPORT JunoAgentRuntimeTargets
-    FILE JunoAgentRuntimeTargets.cmake
-    NAMESPACE Juno::
-    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/JunoAgentRuntime)
+install(EXPORT AgentsSDKTargets
+    FILE AgentsSDKTargets.cmake
+    NAMESPACE AgentsSDK::
+    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/AgentsSDK)
 
 configure_package_config_file(
-    cmake/JunoAgentRuntimeConfig.cmake.in
-    ${CMAKE_CURRENT_BINARY_DIR}/JunoAgentRuntimeConfig.cmake
-    INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/JunoAgentRuntime)
+    cmake/AgentsSDKConfig.cmake.in
+    ${CMAKE_CURRENT_BINARY_DIR}/AgentsSDKConfig.cmake
+    INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/AgentsSDK)
 write_basic_package_version_file(
-    ${CMAKE_CURRENT_BINARY_DIR}/JunoAgentRuntimeConfigVersion.cmake
+    ${CMAKE_CURRENT_BINARY_DIR}/AgentsSDKConfigVersion.cmake
     VERSION ${PROJECT_VERSION}
     COMPATIBILITY SameMajorVersion)
 install(FILES
-    ${CMAKE_CURRENT_BINARY_DIR}/JunoAgentRuntimeConfig.cmake
-    ${CMAKE_CURRENT_BINARY_DIR}/JunoAgentRuntimeConfigVersion.cmake
-    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/JunoAgentRuntime)
+    ${CMAKE_CURRENT_BINARY_DIR}/AgentsSDKConfig.cmake
+    ${CMAKE_CURRENT_BINARY_DIR}/AgentsSDKConfigVersion.cmake
+    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/AgentsSDK)

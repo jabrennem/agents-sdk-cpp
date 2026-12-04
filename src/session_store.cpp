@@ -1,4 +1,4 @@
-#include "juno_sdk/session_store.hpp"
+#include "agents_sdk/session_store.hpp"
 
 #include <algorithm>
 #include <array>
@@ -10,7 +10,7 @@
 
 #include <nlohmann/json.hpp>
 
-namespace juno::sdk {
+namespace agents_sdk {
 namespace {
 
 using Json = nlohmann::json;
@@ -253,4 +253,4 @@ Expected<void> SessionStore::erase(std::string_view id) const {
   }
 }
 
-} // namespace juno::sdk
+} // namespace agents_sdk

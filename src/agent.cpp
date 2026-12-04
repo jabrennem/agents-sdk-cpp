@@ -3,7 +3,7 @@
  * @brief Implements the Agent and Conversation inference loop.
  */
 
-#include "juno_sdk/agent.hpp"
+#include "agents_sdk/agent.hpp"
 
 #include <algorithm>
 #include <exception>
@@ -12,7 +12,7 @@
 #include <unordered_set>
 #include <utility>
 
-namespace juno::sdk {
+namespace agents_sdk {
 namespace {
 
 std::string parameter_schema(const std::vector<ToolParameter> &parameters) {
@@ -867,4 +867,4 @@ void Conversation::clear() {
   }
 }
 
-} // namespace juno::sdk
+} // namespace agents_sdk

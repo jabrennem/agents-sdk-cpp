@@ -1,17 +1,17 @@
 /** @file model.hpp
- *  @brief Defines the interface for the Juno inference model.
+ *  @brief Defines the interface for the SDK inference model.
  */
 
 #pragma once
 
-#include "juno_sdk/expected.hpp"
-#include "juno_sdk/types.hpp"
+#include "agents_sdk/expected.hpp"
+#include "agents_sdk/types.hpp"
 #include <optional>
 #include <span>
 #include <stop_token>
 
-/** Namespace for the Juno inference model. */
-namespace juno::sdk {
+/** Namespace for the SDK inference model. */
+namespace agents_sdk {
 
 /** Request for generating text. */
 struct GenerationRequest {
@@ -53,4 +53,4 @@ public:
   ) = 0;
 };
 
-} // namespace juno::sdk
+} // namespace agents_sdk
