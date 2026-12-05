@@ -11,12 +11,14 @@
 
 #include "agents_sdk/llama_cpp_model.hpp"
 
+#include <cstdint>
 #include <fstream>
 #include <mutex>
 #include <string_view>
 #include <utility>
 
 #if AGENTS_SDK_HAS_LLAMA_CPP
+#include "llama_output_stream.hpp"
 #include <algorithm>
 #include <chat.h>
 #include <cstdio>
@@ -165,6 +167,9 @@ Do not emit empty or visible <think> blocks.
 struct PreparedPrompt {
   std::string text;
   std::vector<llama_token> tokens;
+  bool reasoning_prefilled{false};
+  std::string thinking_start_tag;
+  std::vector<std::string> thinking_end_tags;
 };
 
 using ContextPtr = std::unique_ptr<llama_context, decltype(&llama_free)>;
@@ -252,6 +257,7 @@ Expected<PreparedPrompt> prepare_prompt(
   }
 
   std::string prompt;
+  common_chat_params chat_params;
   try {
     common_chat_templates_inputs template_inputs;
     template_inputs.messages = std::move(chat);
@@ -262,7 +268,8 @@ Expected<PreparedPrompt> prepare_prompt(
       template_inputs.chat_template_kwargs["reasoning_effort"] =
           nlohmann::json(reasoning_effort_name(request.reasoning_effort)).dump();
     }
-    prompt = common_chat_templates_apply(chat_templates, template_inputs).prompt;
+    chat_params = common_chat_templates_apply(chat_templates, template_inputs);
+    prompt = std::move(chat_params.prompt);
   } catch (const std::exception &exception) {
     return make_unexpected(
         Error{
@@ -306,7 +313,21 @@ Expected<PreparedPrompt> prepare_prompt(
     );
   }
   tokens.resize(static_cast<std::size_t>(token_count));
-  return PreparedPrompt{std::move(prompt), std::move(tokens)};
+  // Some templates emit the opening tag in the generation prompt, while
+  // others leave it to the model. Older templates may omit tag metadata.
+  if (chat_params.thinking_end_tags.empty()) {
+    chat_params.thinking_start_tag = "<think>";
+    chat_params.thinking_end_tags = {"</think>"};
+  }
+  std::string_view suffix(prompt);
+  suffix = suffix.substr(0, suffix.find_last_not_of(" \t\r\n") + 1);
+  const bool prefilled = chat_params.thinking_start_tag.empty()
+      ? request.reasoning_effort != ReasoningEffort::None && chat_params.supports_thinking
+      : suffix.ends_with(chat_params.thinking_start_tag);
+  return PreparedPrompt{
+      std::move(prompt), std::move(tokens), prefilled,
+      std::move(chat_params.thinking_start_tag), std::move(chat_params.thinking_end_tags),
+  };
 }
 
 /** Parses the model's output text to extract tool calls and content. */
@@ -315,9 +336,7 @@ Expected<GenerationResponse> parse_response(const std::string &text) {
     nlohmann::json parsed;
     std::string tool_call_text;
 
-    // Models commonly put tool JSON after a private reasoning block, e.g.
-    // `<think>...</think>{"tool_calls":[...]}`. Try the complete response
-    // first, then each JSON object embedded in the response.
+    // Accept a complete JSON response or a tool-call object after visible prose.
     try {
       parsed = nlohmann::json::parse(text);
       tool_call_text = text;
@@ -332,7 +351,7 @@ Expected<GenerationResponse> parse_response(const std::string &text) {
             break;
           }
         } catch (const nlohmann::json::parse_error &) {
-          // Keep looking; an earlier brace may belong to the reasoning text.
+          // Keep looking; an earlier brace may belong to the surrounding text.
         }
       }
       if (tool_call_text.empty())
@@ -381,8 +400,17 @@ struct LlamaCppModel::Impl {
   LlamaCppOptions config;
   llama_model *model{nullptr};
   common_chat_templates_ptr chat_templates;
-  std::mutex mutex;
+  // Chat-template rendering is shared by measure() and generate(). Keep the
+  // library call serialized, but do not hold this lock while invoking user
+  // callbacks or running inference.
+  std::mutex prompt_mutex;
+  // A retained context can only be owned by one generation at a time. The
+  // generation itself remains unlocked so callbacks can synchronously call
+  // back into this model.
+  std::mutex cache_mutex;
   RetainedPrompt retained_prompt;
+  std::uint64_t next_generation{0};
+  std::uint64_t last_successful_generation{0};
 };
 
 LlamaCppModel::LlamaCppModel(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
@@ -393,11 +421,11 @@ std::size_t LlamaCppModel::context_size() const {
 }
 
 Expected<PromptMetrics> LlamaCppModel::measure(const GenerationRequest &request) {
-  std::scoped_lock lock(impl_->mutex);
-  auto prepared = prepare_prompt(impl_->chat_templates.get(), impl_->model, request);
-  if (!prepared)
-    return make_unexpected(prepared.error());
-  return PromptMetrics{prepared.value().tokens.size(), true};
+  std::scoped_lock lock(impl_->prompt_mutex);
+  auto prepared_prompt = prepare_prompt(impl_->chat_templates.get(), impl_->model, request);
+  if (!prepared_prompt)
+    return make_unexpected(prepared_prompt.error());
+  return PromptMetrics{prepared_prompt.value().tokens.size(), true};
 }
 
 std::shared_ptr<LlamaCppModel> LlamaCppModel::create(LlamaCppOptions config) {
@@ -428,10 +456,9 @@ std::shared_ptr<LlamaCppModel> LlamaCppModel::create(LlamaCppOptions config) {
 }
 
 /**
- * This is a heavy function that performs the entire inference process,
- * from prompt generation to token sampling and response parsing.
- *
- * Generates a response from the model based on the provided request.
+ * Render the chat prompt, decode it into a llama.cpp context, and sample a
+ * response. When prompt retention is enabled, a later request on this model
+ * instance can reuse inference state for an identical leading token sequence.
  *
  * @param request The generation request containing messages and configuration.
  * @param callback A callback function to receive streaming events during
@@ -446,25 +473,39 @@ Expected<GenerationResponse> LlamaCppModel::generate(
     const EventCallback &callback,
     std::stop_token stop_token
 ) {
-
-  // Lock the mutex to ensure thread safety during generation.
-  std::scoped_lock lock(impl_->mutex);
   if (stop_token.stop_requested())
     return make_unexpected(Error{ErrorCode::Cancelled, "generation was cancelled"});
+
+  const bool retain_prompt =
+      impl_->config.prompt_cache_retention == PromptCacheRetention::MostRecentPrompt;
+  std::uint64_t generation = 0;
 
   // Render and tokenize through the same path used by preflight measurement.
-  auto prepared = prepare_prompt(impl_->chat_templates.get(), impl_->model, request);
-  if (!prepared)
-    return make_unexpected(prepared.error());
-  append_prompt_log(impl_->config.prompt_log_path, prepared.value().text);
+  Expected<PreparedPrompt> prepared_prompt = [&] {
+    std::scoped_lock lock(impl_->prompt_mutex);
+    if (retain_prompt)
+      generation = ++impl_->next_generation;
+    auto prepared = prepare_prompt(impl_->chat_templates.get(), impl_->model, request);
+    if (prepared)
+      append_prompt_log(impl_->config.prompt_log_path, prepared.value().text);
+    return prepared;
+  }();
+  if (!prepared_prompt)
+    return make_unexpected(prepared_prompt.error());
+
+  // Preserve the prompt event's position in the generation lifecycle while
+  // ensuring no SDK lock is held across user code.
   if (callback)
-    callback(AgentEvent{EventType::Prompt, prepared.value().text, {}});
+    callback(AgentEvent{EventType::Prompt, prepared_prompt.value().text, {}});
   if (stop_token.stop_requested())
     return make_unexpected(Error{ErrorCode::Cancelled, "generation was cancelled"});
 
-  auto &tokens = prepared.value().tokens;
+  auto &tokens = prepared_prompt.value().tokens;
   const llama_vocab *vocab = llama_model_get_vocab(impl_->model);
-  if (tokens.size() + request.config.max_tokens > impl_->config.context_size) {
+
+  // The full prompt occupies context space even when some tokens are reused.
+  if (request.config.max_tokens > impl_->config.context_size ||
+      tokens.size() > impl_->config.context_size - request.config.max_tokens) {
     return make_unexpected(
         Error{
             ErrorCode::ContextLimitExceeded,
@@ -473,9 +514,17 @@ Expected<GenerationResponse> LlamaCppModel::generate(
     );
   }
 
-  // Take ownership while decoding so failures and exceptions discard any
-  // partially updated context before the next request can acquire the lock.
-  auto retained = std::exchange(impl_->retained_prompt, {});
+  RetainedPrompt retained;
+  if (retain_prompt) {
+    std::scoped_lock lock(impl_->cache_mutex);
+
+    // A nested call may have published a newer prompt during the callback.
+    if (impl_->last_successful_generation <= generation)
+      retained = std::exchange(impl_->retained_prompt, {});
+  }
+
+  // Trim the old context to the reusable prefix, including removal of any
+  // previously generated tokens. Start decoding at the first uncached token.
   std::size_t offset = 0;
   if (retained.context)
     offset = retain_matching_prefix(retained, tokens);
@@ -485,8 +534,8 @@ Expected<GenerationResponse> LlamaCppModel::generate(
 
   auto context_params = llama_context_default_params();
   context_params.n_ctx = static_cast<uint32_t>(impl_->config.context_size);
-  // Keep batch_size as the caller's memory/throughput knob. A prompt larger
-  // than one batch is decoded below in multiple chunks.
+
+  // Limit the number of prompt tokens decoded in a single batch.
   context_params.n_batch = static_cast<uint32_t>(
       std::min(std::max<std::size_t>(1, impl_->config.batch_size), impl_->config.context_size)
   );
@@ -502,15 +551,18 @@ Expected<GenerationResponse> LlamaCppModel::generate(
         Error{ErrorCode::GenerationFailed, "llama.cpp could not create an inference context"}
     );
 
-  const bool retain_prompt =
-      impl_->config.prompt_cache_retention == PromptCacheRetention::MostRecentPrompt;
   const bool checkpoint_recurrent =
       retain_prompt && llama_get_memory(context) && llama_model_n_swa(impl_->model) == 0
       && (llama_model_is_recurrent(impl_->model) || llama_model_is_hybrid(impl_->model));
-  // Leave room for the chat template's generation suffix to change when the
-  // next request appends a reply or a tool result.
+
+  // Recurrent state needs a checkpoint to resume at an earlier token. Save it
+  // before the prompt tail, where the chat template may change when a reply or
+  // tool result is appended.
   const auto suffix_size = std::clamp<std::size_t>(tokens.size() / 4, 1, 32);
   const auto checkpoint_at = std::max(offset, tokens.size() - suffix_size);
+
+  // Decode the uncached prompt in batches, stopping at the checkpoint
+  // boundary when needed. The final prompt token produces the first logits.
   for (; offset < tokens.size();) {
     if (stop_token.stop_requested())
       return make_unexpected(Error{ErrorCode::Cancelled, "generation was cancelled"});
@@ -518,13 +570,10 @@ Expected<GenerationResponse> LlamaCppModel::generate(
         && (offset != reused_prompt_tokens || retained.recurrent_state.empty())) {
       checkpoint_recurrent_state(retained, offset);
     }
-    const auto batch_end = checkpoint_recurrent && offset < checkpoint_at
-                               ? checkpoint_at
-                               : tokens.size();
+    const auto batch_end = checkpoint_recurrent && offset < checkpoint_at ? checkpoint_at : tokens.size();
     const auto chunk_size = std::min<std::size_t>(context_params.n_batch, batch_end - offset);
     const int decode_result = llama_decode(
-        context, llama_batch_get_one(tokens.data() + offset, static_cast<int32_t>(chunk_size))
-    );
+      context, llama_batch_get_one(tokens.data() + offset, static_cast<int32_t>(chunk_size)));
     if (decode_result != 0)
       return make_unexpected(
           Error{ErrorCode::GenerationFailed, "llama.cpp failed to decode the prompt"}
@@ -532,7 +581,7 @@ Expected<GenerationResponse> LlamaCppModel::generate(
     offset += chunk_size;
   }
 
-  // 5. Configure the sampler that chooses each next token.
+  // Create a fresh sampler using this request's top-p, temperature, and seed.
   auto sampler_params = llama_sampler_chain_default_params();
   llama_sampler *sampler = llama_sampler_chain_init(sampler_params);
   llama_sampler_chain_add(sampler, llama_sampler_init_top_p(request.config.top_p, 1));
@@ -545,82 +594,18 @@ Expected<GenerationResponse> LlamaCppModel::generate(
     }
   } sampler_guard{sampler};
 
-  // 6. Generate, stream, and decode one token at a time.
-  std::string generated;
-  std::string stream_buffer;
-  constexpr std::string_view think_open = "<think>";
-  constexpr std::string_view think_close = "</think>";
-  bool in_reasoning = request.reasoning_effort != ReasoningEffort::None;
-  bool checked_think_open = !in_reasoning;
-  std::string pending_tool_text;
-  const auto emit_text = [&](const std::string_view text) {
-    pending_tool_text.append(text);
-    const std::size_t first_content = pending_tool_text.find_first_not_of(" \t\r\n");
-    if (first_content == std::string::npos)
-      return;
+  const auto &prompt = prepared_prompt.value();
+  detail::LlamaOutputStream stream(prompt.thinking_start_tag, prompt.thinking_end_tags, prompt.reasoning_prefilled, callback);
 
-    if (pending_tool_text[first_content] == '{')
-      return;
-
-    std::string ready_text = std::move(pending_tool_text);
-    pending_tool_text.clear();
-    if (callback && !ready_text.empty())
-      callback(AgentEvent{EventType::TextDelta, std::move(ready_text), {}});
-  };
-  const auto emit_stream = [&](const std::string_view delta) {
-    stream_buffer.append(delta);
-
-    if (in_reasoning && !checked_think_open) {
-      if (stream_buffer.size() < think_open.size()
-          && think_open.substr(0, stream_buffer.size()) == stream_buffer)
-        return;
-      if (stream_buffer.starts_with(think_open))
-        stream_buffer.erase(0, think_open.size());
-      checked_think_open = true;
-    }
-
-    while (in_reasoning) {
-      const std::size_t close = stream_buffer.find(think_close);
-      if (close != std::string::npos) {
-        if (close > 0 && callback)
-          callback(AgentEvent{EventType::ReasoningDelta, stream_buffer.substr(0, close), {}});
-        stream_buffer.erase(0, close + think_close.size());
-        in_reasoning = false;
-        break;
-      }
-
-      std::size_t keep = 0;
-      const std::size_t max_suffix = std::min(stream_buffer.size(), think_close.size() - 1);
-      for (std::size_t length = max_suffix; length > 0; --length) {
-        if (think_close.substr(0, length)
-            == std::string_view(stream_buffer).substr(stream_buffer.size() - length)) {
-          keep = length;
-          break;
-        }
-      }
-      if (stream_buffer.size() > keep && callback) {
-        callback(
-            AgentEvent{
-                EventType::ReasoningDelta, stream_buffer.substr(0, stream_buffer.size() - keep), {}
-            }
-        );
-        stream_buffer.erase(0, stream_buffer.size() - keep);
-      }
-      return;
-    }
-
-    if (!stream_buffer.empty())
-      emit_text(stream_buffer);
-    stream_buffer.clear();
-  };
+  // Sample from the current logits, stream the token's text, then decode the
+  // sampled token to produce logits for the next iteration.
+  std::vector<char> piece(32);
   for (std::size_t i = 0; i < request.config.max_tokens; ++i) {
     if (stop_token.stop_requested())
       return make_unexpected(Error{ErrorCode::Cancelled, "generation was cancelled"});
     const llama_token token = llama_sampler_sample(sampler, context, -1);
     if (llama_vocab_is_eog(vocab, token))
       break;
-    llama_sampler_accept(sampler, token);
-    std::vector<char> piece(32);
     int32_t piece_size = llama_token_to_piece(
         vocab, token, piece.data(), static_cast<int32_t>(piece.size()), 0, true
     );
@@ -631,12 +616,14 @@ Expected<GenerationResponse> LlamaCppModel::generate(
       );
     }
     if (piece_size > 0) {
-      const std::string delta(piece.data(), static_cast<std::size_t>(piece_size));
-      generated += delta;
-      emit_stream(delta);
+      const std::string_view delta(piece.data(), static_cast<std::size_t>(piece_size));
+      stream.append(delta);
     }
     if (stop_token.stop_requested())
       return make_unexpected(Error{ErrorCode::Cancelled, "generation was cancelled"});
+    // The final sampled token has no successor logits to consume.
+    if (i + 1 == request.config.max_tokens)
+      break;
     llama_token decoded_token = token;
     if (llama_decode(context, llama_batch_get_one(&decoded_token, 1)) != 0) {
       return make_unexpected(
@@ -645,27 +632,24 @@ Expected<GenerationResponse> LlamaCppModel::generate(
     }
   }
 
-  if (!stream_buffer.empty()) {
-    if (in_reasoning) {
-      if (callback)
-        callback(AgentEvent{EventType::ReasoningDelta, std::move(stream_buffer), {}});
-    } else {
-      emit_text(stream_buffer);
-    }
-  }
-
-  // 7. Interpret the completed text as plain content or tool calls.
-  auto response = parse_response(generated);
+  stream.finish();
+  auto response = parse_response(stream.visible());
   if (!response)
     return response;
-  if (!pending_tool_text.empty() && response.value().tool_calls.empty() && callback)
-    callback(AgentEvent{EventType::TextDelta, std::move(pending_tool_text), {}});
+  if (response.value().tool_calls.empty())
+    stream.flush_text();
   if (stop_token.stop_requested())
     return make_unexpected(Error{ErrorCode::Cancelled, "generation was cancelled"});
   response.value().reused_prompt_tokens = reused_prompt_tokens;
+  // Publish the context only after success. Save the input token IDs so the
+  // next request can verify which part of the cached state it can reuse.
   if (retain_prompt && llama_get_memory(context)) {
     retained.tokens = std::move(tokens);
-    impl_->retained_prompt = std::move(retained);
+    std::scoped_lock lock(impl_->cache_mutex);
+    if (generation >= impl_->last_successful_generation) {
+      impl_->retained_prompt = std::move(retained);
+      impl_->last_successful_generation = generation;
+    }
   }
   return response;
 }

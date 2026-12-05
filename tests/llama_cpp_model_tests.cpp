@@ -2,6 +2,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -12,6 +13,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "agents_sdk/llama_cpp_model.hpp"
+#include "../src/llama_output_stream.hpp"
 
 namespace {
 
@@ -32,6 +34,123 @@ GenerationRequest request_for(const std::vector<Message> &messages) {
 }
 
 } // namespace
+
+TEST_CASE("Llama reasoning stays separate from visible tool calls", "[llama-stream]") {
+  const std::vector<std::string> closings{"</think>"};
+  const std::string tool_json = R"({"tool_calls":[{"name":"example","arguments":{}}]})";
+  for (bool with_callback : {false, true}) {
+    for (bool prefilled : {false, true}) {
+      std::string reasoning;
+      std::string text;
+      EventCallback callback;
+      if (with_callback) {
+        callback = [&](const AgentEvent &event) {
+          (event.type == EventType::ReasoningDelta ? reasoning : text) += event.text;
+        };
+      }
+      for (bool truncated : {false, true}) {
+        reasoning.clear();
+        text.clear();
+        detail::LlamaOutputStream stream("<think>", closings, prefilled, callback);
+        std::string output = (prefilled ? "" : " \n<think>") + tool_json;
+        if (!truncated)
+          output += "</think>" + tool_json;
+        for (char byte : output)
+          stream.append(std::string_view(&byte, 1));
+        stream.finish();
+        CHECK(stream.visible() == (truncated ? "" : tool_json));
+        CHECK(reasoning == (with_callback ? tool_json : ""));
+        CHECK(text.empty());
+      }
+    }
+  }
+}
+
+TEST_CASE("Llama streams plain text and preserves incomplete opening delimiters", "[llama-stream]") {
+  const std::vector<std::string> closings{"[/THINK]"};
+  for (std::string input : {"  ordinary answer", "  [TH", "ordinary [THINK] prose"}) {
+    std::string text;
+    const EventCallback callback = [&](const AgentEvent &event) {
+      REQUIRE(event.type == EventType::TextDelta);
+      text += event.text;
+    };
+    detail::LlamaOutputStream stream("[THINK]", closings, false, callback);
+    for (char byte : input)
+      stream.append(std::string_view(&byte, 1));
+    stream.finish();
+    stream.flush_text();
+    CHECK(text == input);
+    CHECK(stream.visible() == input);
+  }
+}
+
+TEST_CASE("Direct llama generation rejects a wrapping token budget", "[.gguf][llama-budget]") {
+  const auto model = LlamaCppModel::create({.model_path = local_model_path()});
+  const std::vector<Message> messages{{Role::User, "Hello"}};
+  auto request = request_for(messages);
+  request.config.max_tokens = std::numeric_limits<std::size_t>::max();
+  const auto response = model->generate(request, {}, {});
+  REQUIRE_FALSE(response);
+  CHECK(response.error().code == ErrorCode::ContextLimitExceeded);
+}
+
+TEST_CASE("A plain llama template streams visible text at default reasoning effort",
+          "[.gguf][llama-plain-stream]") {
+  const auto model = LlamaCppModel::create({
+      .model_path = local_model_path(),
+      .chat_template_override =
+          "{% for m in messages %}{{ m.role + ': ' + m.content + '\\n' }}{% endfor %}"
+          "{% if add_generation_prompt %}Assistant: {% endif %}",
+  });
+  const std::vector<Message> messages{{Role::User, "Count from one to ten."}};
+  GenerationRequest request{.messages = messages, .config = {.max_tokens = 4, .temperature = 0}};
+  std::string visible;
+  const auto response = model->generate(request,
+                                        [&](const AgentEvent &event) {
+                                          CHECK(event.type != EventType::ReasoningDelta);
+                                          if (event.type == EventType::TextDelta)
+                                            visible += event.text;
+                                        },
+                                        {});
+  REQUIRE(response);
+  CHECK_FALSE(visible.empty());
+  CHECK(visible == response.value().content);
+}
+
+TEST_CASE("Llama callbacks can synchronously use the model", "[.gguf][llama-reentrant]") {
+  const auto model = LlamaCppModel::create({
+      .model_path = local_model_path(),
+      .prompt_cache_retention = PromptCacheRetention::MostRecentPrompt,
+  });
+  const std::vector<Message> outer_messages{{Role::User, "Say goodbye in one word."}};
+  const std::vector<Message> nested_messages{{Role::User, "Say hello in one word."}};
+  const auto nested_request = request_for(nested_messages);
+  std::optional<Expected<PromptMetrics>> measured;
+  std::optional<Expected<GenerationResponse>> nested;
+
+  const auto response = model->generate(request_for(outer_messages),
+                                        [&](const AgentEvent &event) {
+                                          if (event.type != EventType::Prompt || measured)
+                                            return;
+                                          measured = model->measure(nested_request);
+                                          nested = model->generate(nested_request, {}, {});
+                                        },
+                                        {});
+  REQUIRE(response);
+  REQUIRE(measured.has_value());
+  REQUIRE(measured->has_value());
+  REQUIRE(nested.has_value());
+  REQUIRE(nested->has_value());
+
+  // The nested call is the most recent successful generation. Its retained
+  // context must not be replaced when the outer callback resumes and returns.
+  const auto repeated = model->generate(nested_request, {}, {});
+  REQUIRE(repeated);
+  const auto reference = model->generate(nested_request, {}, {});
+  REQUIRE(reference);
+  CHECK(repeated.value().reused_prompt_tokens.value_or(0) > 0);
+  CHECK(repeated.value().reused_prompt_tokens == reference.value().reused_prompt_tokens);
+}
 
 TEST_CASE("Retained llama prompts match fresh generations after divergence and cancellation",
           "[.gguf][llama-cache]") {
