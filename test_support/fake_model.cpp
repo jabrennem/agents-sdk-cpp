@@ -53,6 +53,8 @@ Expected<GenerationResponse> FakeModel::generate(
   requests_.emplace_back(request.messages.begin(), request.messages.end());
 
   const FakeStep &step = script_[next_step_++];
+  if (step.rendered_prompt && callback)
+    callback(AgentEvent{EventType::Prompt, *step.rendered_prompt, {}});
   if (step.kind == FakeStep::Kind::Failure) {
     return make_unexpected(step.error);
   }

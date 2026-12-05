@@ -136,6 +136,35 @@ TEST_CASE("TerminalHarness interactive commands share the invocation path") {
   CHECK(model->requests().back().front().content == "Next prompt");
 }
 
+TEST_CASE("TerminalHarness displays only the latest prompt in the active session") {
+  auto call = FakeStep::calls({{"call-1", "lookup", "{}"}});
+  call.rendered_prompt = "First model pass";
+  auto answer = FakeStep::final("Found it");
+  answer.rendered_prompt = "<tool>lookup result</tool>\n<assistant>";
+  auto model = std::make_shared<FakeModel>(std::vector{call, answer});
+  auto agent = Agent::create({
+      .model = model,
+      .tools = {{{"lookup", "Look up a value."},
+                 [](std::string_view) -> Expected<std::string> { return "a result"; }}},
+  });
+  std::ostringstream output;
+  auto harness = TerminalHarness::create({.agent = agent, .output = &output});
+  std::istringstream input("/prompt\nLook up a value\n/prompt\n/new\n/prompt\n/quit\n");
+
+  REQUIRE(harness.run_interactive(input));
+
+  const auto text = output.str();
+  const std::string_view empty = "No prompt has been captured in this session.";
+  const auto before = text.find(empty);
+  const auto displayed = text.find("<tool>lookup result</tool>\n<assistant>\n");
+  REQUIRE(before != std::string::npos);
+  REQUIRE(displayed != std::string::npos);
+  CHECK(before < displayed);
+  CHECK(text.find(empty, displayed) != std::string::npos);
+  CHECK(text.find("First model pass") == std::string::npos);
+  CHECK(model->requests().size() == 2);
+}
+
 TEST_CASE("TerminalHarness can toggle reasoning without submitting a model prompt") {
   auto model = std::make_shared<FakeModel>(std::vector{
       FakeStep::final("First answer", "Hidden by default"),

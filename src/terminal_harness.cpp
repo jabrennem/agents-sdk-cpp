@@ -408,8 +408,8 @@ private:
 
     const auto &options = state(editor).options_;
     // A trailing space helps users enter arguments after completing these commands.
-    constexpr std::array common{"/help", "/tools", "/activity", "/reasoning", "/history",
-                                "/new",  "/quit",  "/clear",    "/exit"};
+    constexpr std::array common{"/help", "/tools", "/activity", "/prompt", "/reasoning",
+                                "/history", "/new", "/quit", "/clear", "/exit"};
     constexpr std::array compaction{"/compact", "/context"};
     constexpr std::array sessions{"/sessions ", "/resume ", "/delete "};
     std::array<const char *, common.size() + compaction.size() + sessions.size()> matches;
@@ -562,6 +562,9 @@ Expected<RunResult> TerminalHarness::invoke(std::string_view prompt, std::stop_t
     status.think();
     render = [&](const AgentEvent &event) {
       switch (event.type) {
+      case EventType::Prompt:
+        last_prompt_ = event.text;
+        break;
       case EventType::TextDelta:
         write_answer(event.text);
         break;
@@ -696,6 +699,7 @@ Expected<void> TerminalHarness::checkpoint(const Conversation &conversation) {
 void TerminalHarness::new_session() {
   conversation_.clear();
   session_id_.reset();
+  last_prompt_.reset();
   last_activity_.clear();
   last_model_times_.clear();
 }
@@ -711,6 +715,7 @@ Expected<void> TerminalHarness::resume_session(std::string_view id) {
     return restored.error();
   conversation_ = std::move(restored.value());
   session_id_ = std::move(saved.value().info.id);
+  last_prompt_.reset();
   last_activity_.clear();
   last_model_times_.clear();
   return {};
@@ -753,6 +758,8 @@ Expected<void> TerminalHarness::run_interactive(std::istream &input) {
       print_tools();
     } else if (command == "/activity") {
       print_activity();
+    } else if (command == "/prompt") {
+      print_prompt();
     } else if (name == "/reasoning") {
       if (argument.empty())
         options_.show_reasoning = !options_.show_reasoning;
@@ -803,7 +810,7 @@ void TerminalHarness::print_help() const {
   if (!options_.help.empty())
     write_colored(options_, kMuted, options_.help) << '\n';
   write_colored(options_, kAccent, "Commands:")
-      << " /help, /tools, /activity, /reasoning [on|off], /history, /new (/clear), /quit (/exit)";
+      << " /help, /tools, /activity, /prompt, /reasoning [on|off], /history, /new (/clear), /quit (/exit)";
   if (options_.compaction)
     *output << ", /compact, /context";
   *output << '\n';
@@ -848,6 +855,20 @@ void TerminalHarness::print_activity() const {
   }
 }
 
+void TerminalHarness::print_prompt() const {
+  auto *output = options_.output;
+  if (!output)
+    return;
+  if (!last_prompt_) {
+    *output << "No prompt has been captured in this session.\n";
+    return;
+  }
+  const auto text = detail::terminal_text(*last_prompt_, true);
+  *output << text;
+  if (!text.ends_with('\n'))
+    *output << '\n';
+}
+
 void TerminalHarness::print_context() const {
   auto *output = options_.output;
   if (!output)
@@ -870,7 +891,9 @@ void TerminalHarness::compact() {
   auto *output = options_.output;
   auto candidate = conversation_;
   const auto result = candidate.compact(*options_.compaction, [&](const AgentEvent &event) {
-    if (output && event.type == EventType::CompactionStarted)
+    if (output && event.type == EventType::Prompt)
+      last_prompt_ = event.text;
+    else if (output && event.type == EventType::CompactionStarted)
       write_colored(options_, kAccent, "Compacting conversation...") << '\n' << std::flush;
   });
   if (!result) {

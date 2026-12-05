@@ -43,8 +43,16 @@ void write_backend_log(ggml_log_level level, const char *text, void *user_data) 
 
   // Continuation fragments inherit the preceding log level on this thread.
   thread_local bool show_message = false;
-  if (level != GGML_LOG_LEVEL_CONT)
+  if (level != GGML_LOG_LEVEL_CONT) {
     show_message = level == GGML_LOG_LEVEL_WARN || level == GGML_LOG_LEVEL_ERROR;
+    if (level == GGML_LOG_LEVEL_WARN) {
+      const std::string_view message(text);
+      // llama.cpp corrects this token classification as it loads the vocabulary.
+      if (message.starts_with("load: control-looking token:")
+          && message.ends_with("its type will be overridden\n"))
+        show_message = false;
+    }
+  }
   if (show_message)
     std::fputs(text, stderr);
 }

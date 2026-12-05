@@ -788,9 +788,16 @@ Expected<CompactionResult> Conversation::compact(
     summary_config.max_tokens =
         std::min(summary_config.max_tokens, capacity - summary_metrics.value().input_tokens);
   }
+  EventCallback report_prompt;
+  if (callback) {
+    report_prompt = [&](const AgentEvent &event) {
+      if (event.type == EventType::Prompt)
+        callback(event);
+    };
+  }
   auto summary_response = model_->generate(
       GenerationRequest{summary_messages, no_tools, summary_config, options_->reasoning_effort},
-      {},
+      report_prompt,
       stop_token
   );
   while (!summary_response && summary_response.error().code == ErrorCode::ContextLimitExceeded
@@ -798,7 +805,7 @@ Expected<CompactionResult> Conversation::compact(
     summary_config.max_tokens = std::max<std::size_t>(16, summary_config.max_tokens / 2);
     summary_response = model_->generate(
         GenerationRequest{summary_messages, no_tools, summary_config, options_->reasoning_effort},
-        {},
+        report_prompt,
         stop_token
     );
   }

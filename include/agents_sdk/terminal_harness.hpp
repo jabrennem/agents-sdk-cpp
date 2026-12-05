@@ -57,6 +57,7 @@ private:
   void print_help() const;
   void print_tools() const;
   void print_activity() const;
+  void print_prompt() const;
   void print_context() const;
   void compact();
   void print_sessions(std::string_view page) const;
@@ -67,6 +68,7 @@ private:
   TerminalHarnessOptions options_;
   Conversation conversation_;
   std::optional<std::string> session_id_;
+  std::optional<std::string> last_prompt_;
   std::vector<ToolActivity> last_activity_;
   std::vector<std::chrono::milliseconds> last_model_times_;
   std::size_t next_thinking_frame_{};

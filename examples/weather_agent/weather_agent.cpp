@@ -15,17 +15,6 @@ namespace {
 constexpr std::size_t kContextSize = 4096;
 constexpr std::size_t kGenerationTokens = 512;
 
-std::filesystem::path weather_data_directory(const std::filesystem::path &home,
-                                             const char *store) {
-  const auto directory = home / ".weather-agent" / store;
-  const auto legacy_directory = home / ".juno" / store / "weather";
-  std::error_code error;
-  if (!std::filesystem::exists(directory, error) && !error
-      && std::filesystem::is_directory(legacy_directory, error))
-    return legacy_directory;
-  return directory;
-}
-
 // Define structures to hold location and weather forecast data
 
 struct Location {
@@ -155,60 +144,19 @@ agents_sdk::Expected<WeatherForecast> fetch_forecast(const Location &location, i
   }
 }
 
-enum class TemperatureUnit { Celsius, Fahrenheit };
-
-std::optional<TemperatureUnit> parse_temperature_unit(const agents_sdk::JsonObject &value) {
-  if (value == "celsius")
-    return TemperatureUnit::Celsius;
-  if (value == "fahrenheit")
-    return TemperatureUnit::Fahrenheit;
-  return std::nullopt;
-}
-
-const char *unit_label(TemperatureUnit unit) {
-  return unit == TemperatureUnit::Celsius ? "Celsius" : "Fahrenheit";
-}
-
-double convert_temperature(double value, TemperatureUnit source, TemperatureUnit target) {
-  if (source == target)
-    return value;
-  if (source == TemperatureUnit::Celsius)
-    return value * (9.0 / 5.0) + 32.0;
-  return (value - 32.0) * (5.0 / 9.0);
-}
-
-std::string format_forecast(const WeatherForecast &forecast, TemperatureUnit unit) {
-  const auto from_celsius = [unit](double value) {
-    return convert_temperature(value, TemperatureUnit::Celsius, unit);
+std::string format_forecast(const WeatherForecast &forecast, bool fahrenheit) {
+  const auto display_temperature = [fahrenheit](double celsius) {
+    return fahrenheit ? celsius * (9.0 / 5.0) + 32.0 : celsius;
   };
-  const char *label = unit_label(unit);
+  const char *label = fahrenheit ? "Fahrenheit" : "Celsius";
   std::ostringstream output;
   output << "Weather in " << forecast.location.city << " (" << forecast.location.timezone
-         << "): currently " << from_celsius(forecast.current_temperature) << ' ' << label
+         << "): currently " << display_temperature(forecast.current_temperature) << ' ' << label
          << ", with a high of "
-         << from_celsius(forecast.high_temperature) << ' ' << label << " and a low of "
-         << from_celsius(forecast.low_temperature) << ' ' << label << " today. Weather code "
+         << display_temperature(forecast.high_temperature) << ' ' << label << " and a low of "
+         << display_temperature(forecast.low_temperature) << ' ' << label << " today. Weather code "
          << forecast.weather_code << ". Data from Open-Meteo.";
   return output.str();
-}
-
-agents_sdk::ToolResult conversion_tool_handler(const agents_sdk::JsonObject &params) {
-  if (!params.contains("temperature_value") || !params["temperature_value"].is_number())
-    return {false, "temperature_value must be a number."};
-  const auto source = params.find("source_unit");
-  if (source == params.end())
-    return {false, "source_unit must be either 'celsius' or 'fahrenheit'."};
-  const auto source_unit = parse_temperature_unit(*source);
-  if (!source_unit)
-    return {false, "source_unit must be either 'celsius' or 'fahrenheit'."};
-
-  const auto target_unit = *source_unit == TemperatureUnit::Celsius ? TemperatureUnit::Fahrenheit
-                                                                    : TemperatureUnit::Celsius;
-  const double value = params["temperature_value"].get<double>();
-  std::ostringstream output;
-  output << "Converted temperature: " << convert_temperature(value, *source_unit, target_unit)
-         << ' ' << unit_label(target_unit);
-  return {true, output.str()};
 }
 
 // Callback function for the weather_forecast tool
@@ -231,9 +179,7 @@ agents_sdk::ToolResult weather_forecast_tool_handler(const agents_sdk::JsonObjec
   const auto fahrenheit = params.find("fahrenheit");
   if (fahrenheit != params.end() && !fahrenheit->is_boolean())
     return {false, "weather_forecast fahrenheit must be a boolean (true or false)."};
-  const auto unit = fahrenheit != params.end() && fahrenheit->get<bool>()
-                        ? TemperatureUnit::Fahrenheit
-                        : TemperatureUnit::Celsius;
+  const bool use_fahrenheit = fahrenheit != params.end() && fahrenheit->get<bool>();
 
   // Geocode the city to get its location
   auto geocoded = geocode_city(city);
@@ -247,7 +193,7 @@ agents_sdk::ToolResult weather_forecast_tool_handler(const agents_sdk::JsonObjec
     return {false, forecast.error().message};
 
   // Return the formatted forecast
-  return {true, format_forecast(forecast.value(), unit)};
+  return {true, format_forecast(forecast.value(), use_fahrenheit)};
 }
 
 } // namespace
@@ -272,11 +218,21 @@ int main(int argc, char **argv) {
   });
 
   // Keep durable weather preferences and recurring locations in an inspectable Markdown store.
-  const char *home = std::getenv("HOME");
   auto recent_forecasts_store = agents_sdk::MemoryStore::create({
       .name = "weather",
-      .path = weather_data_directory(home && *home ? home : "~", "memory").string(),
-      .description = "Recent cities, weather preferences, and recurring weather requests.",
+      .path = "~/.weather-agent/memory",
+      .description = R"(Durable preferences and recurring weather requests.
+Save stated standing preferences immediately. In a weather request, "I'm American" is a
+cue to save Fahrenheit as the default when no explicit standing preference is already set.
+Save only the temperature unit for that cue. A one-time request for Fahrenheit is temporary.
+Save other durable details only when the user states them or asks you to remember them.
+Use preferences.md in the weather store. Read it before replacing it and keep unrelated
+entries. Read it when the user asks about saved preferences or when you need a default
+temperature unit. Use Celsius if no preference is saved.
+When the user also asks for a forecast, save the new preference before the forecast tool call.
+Use short Markdown bullets. When saving, emit only the tool call and confirm after it succeeds.
+Example write for a new file:
+{"tool_calls":[{"id":"save-preference","name":"write_memory_file","arguments":{"store":"weather","path":"preferences.md","content":"- Temperature unit: Fahrenheit.\n"}}]})",
   });
   auto weather_memory = agents_sdk::MemoryManager::create({
       .stores = {recent_forecasts_store},
@@ -304,25 +260,6 @@ int main(int argc, char **argv) {
        .handler = weather_forecast_tool_handler}
   );
 
-  // Create a tool for converting temperatures between Celsius and Fahrenheit
-  auto conversion_tool = agents_sdk::Tool::create(
-      {.name = "temperature_unit_conversion",
-       .description = "Convert a supplied temperature between Celsius and Fahrenheit for a "
-                      "standalone conversion request.",
-       .parameters =
-           {
-               {.name = "temperature_value",
-                .description = "The numeric temperature to convert",
-                .type = "number",
-                .required = true},
-               {.name = "source_unit",
-                .description = "The current unit: 'celsius' or 'fahrenheit'",
-                .type = "string",
-                .required = true},
-           },
-       .handler = conversion_tool_handler}
-  );
-
   // Load steering files
   auto steering = agents_sdk::Steering::create({
       .files = {"examples/weather_agent/weather-steering.md"},
@@ -335,22 +272,21 @@ int main(int argc, char **argv) {
           "You are WeatherAgent. Answer weather questions concisely using the available tools "
           "and durable memory when useful. For forecasts, set fahrenheit to true in "
           "weather_forecast for Fahrenheit. Use false or omit it for Celsius. Use the "
-          "temperatures as returned. Use temperature_unit_conversion only for standalone "
-          "requests to convert a supplied temperature.",
+          "temperatures as returned.",
       .steering = steering,
       .generation = {.max_tokens = kGenerationTokens},
       .reasoning_effort = agents_sdk::ReasoningEffort::Low,
       .max_inference_turns = 6,
       .compaction = {.max_context_percent = 75.0F, .preserve_recent_turns = 1},
-      .tools = {forecast_tool, conversion_tool},
+      .tools = {forecast_tool},
       .memory = weather_memory,
   });
 
   // Enable saved sessions when a home directory is available.
   std::optional<agents_sdk::SessionStore> sessions;
-  if (home && *home) {
+  if (const char *home = std::getenv("HOME"); home && *home) {
     auto store = agents_sdk::SessionStore::create({
-        .directory = weather_data_directory(home, "sessions"),
+        .directory = std::filesystem::path(home) / ".weather-agent/sessions",
     });
     if (store)
       sessions = std::move(store.value());
