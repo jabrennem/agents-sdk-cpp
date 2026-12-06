@@ -6,6 +6,8 @@ Build and launch the example from the repository root. The [Weather Agent quicks
 
 ## Try it
 
+A single steering file gives your personal morning weather briefing a consistent format. Ask **“What’s the forecast for Seattle today?”** The first sentence gives the location and current temperature. The second gives today's forecast high and low.
+
 At the Weather Agent prompt, ask for a forecast, then inspect the tool call.
 
 ```text
@@ -19,7 +21,7 @@ The activity report shows the arguments passed to `weather_forecast`, whether it
 
 Type `/sessions` to list saved conversations, then `/resume ID` to pick one up after a restart. Use `/new` for a fresh conversation. Sessions are stored in `~/.weather-agent/sessions/`.
 
-To try memory across conversations, say **“Remember that I prefer forecasts in Fahrenheit.”** Start a new conversation and ask for a forecast. The agent can save preferences as Markdown in `~/.weather-agent/memory/`.
+Memory is disabled in the example as configured. To try it across conversations, uncomment `.memory = weather_memory` in [weather_agent.cpp](weather_agent.cpp) and rebuild. Say **“Remember that I prefer forecasts in Fahrenheit.”** Start a new conversation and ask for a forecast. The agent can save preferences as Markdown in `~/.weather-agent/memory/`.
 
 Use `/prompt` to inspect the latest rendered model prompt in the current conversation. The harness keeps it in memory until another model pass or a session switch.
 
@@ -27,4 +29,6 @@ Use `/tools` to see available tools, `/context` to inspect token usage, and `/he
 
 ## Adapt the example
 
-To add a tool, follow the forecast handler in [weather_agent.cpp](weather_agent.cpp). The tool registration declares the parameters. Its handler validates the arguments and returns the forecast. Edit [weather-steering.md](weather-steering.md) to change how the agent reports weather. The memory store description in the example source guides how it saves and recalls preferences.
+Edit [morning-weather-briefing-steering.md](morning-weather-briefing-steering.md) to change the briefing format or how the agent chooses a temperature unit. Quit with `/quit`, then rerun the same launch command from the repository root. The example reads the file at startup, so subsequent edits to the briefing take effect without rebuilding.
+
+The `system_prompt` in [weather_agent.cpp](weather_agent.cpp) defines the agent's standing role. The memory store description controls how it reads and writes `preferences.md`. The `weather_forecast` tool schema defines its parameters, including what `fahrenheit` means. To add a tool, use the forecast registration and handler as a guide.

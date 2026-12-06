@@ -224,11 +224,12 @@ int main(int argc, char **argv) {
       .description = R"(Durable preferences and recurring weather requests.
 Save stated standing preferences immediately. In a weather request, "I'm American" is a
 cue to save Fahrenheit as the default when no explicit standing preference is already set.
-Save only the temperature unit for that cue. A one-time request for Fahrenheit is temporary.
+Save only the temperature unit for that cue. Do not save one-time temperature-unit requests.
 Save other durable details only when the user states them or asks you to remember them.
-Use preferences.md in the weather store. Read it before replacing it and keep unrelated
-entries. Read it when the user asks about saved preferences or when you need a default
-temperature unit. Use Celsius if no preference is saved.
+Use preferences.md in the weather store. To check saved preferences, call read_memory_file
+with {"store":"weather","path":"preferences.md"}. Do this before fetching a forecast that
+needs a saved unit and when asked about saved preferences. Read the file before replacing it
+and keep unrelated entries.
 When the user also asks for a forecast, save the new preference before the forecast tool call.
 Use short Markdown bullets. When saving, emit only the tool call and confirm after it succeeds.
 Example write for a new file:
@@ -253,8 +254,7 @@ Example write for a new file:
              .type = "integer",
              .required = false},
             {.name = "fahrenheit",
-             .description =
-                 "Return all temperatures in Fahrenheit when true. Defaults to false (Celsius).",
+             .description = "True returns Fahrenheit. False or omission returns Celsius.",
              .type = "boolean",
              .required = false}},
        .handler = weather_forecast_tool_handler}
@@ -262,7 +262,7 @@ Example write for a new file:
 
   // Load steering files
   auto steering = agents_sdk::Steering::create({
-      .files = {"examples/weather_agent/weather-steering.md"},
+      .files = {"examples/weather_agent/morning-weather-briefing-steering.md"},
   });
 
   // Create an agent that uses the model and the weather forecast tool
@@ -270,16 +270,14 @@ Example write for a new file:
       .model = model,
       .system_prompt =
           "You are WeatherAgent. Answer weather questions concisely using the available tools "
-          "and durable memory when useful. For forecasts, set fahrenheit to true in "
-          "weather_forecast for Fahrenheit. Use false or omit it for Celsius. Use the "
-          "temperatures as returned.",
+          "and durable memory when useful.",
       .steering = steering,
       .generation = {.max_tokens = kGenerationTokens},
       .reasoning_effort = agents_sdk::ReasoningEffort::Low,
       .max_inference_turns = 6,
       .compaction = {.max_context_percent = 75.0F, .preserve_recent_turns = 1},
       .tools = {forecast_tool},
-      .memory = weather_memory,
+      // .memory = weather_memory,
   });
 
   // Enable saved sessions when a home directory is available.
