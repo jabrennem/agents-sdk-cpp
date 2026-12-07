@@ -90,7 +90,7 @@ struct Tool {
 };
 
 /** Controls how a conversation writes durable memory. */
-enum class MemoryWriteMode { ToolDriven, DedicatedPass };
+enum class MemoryWriteMode { Default, SeparatePass };
 
 /** Immutable behavior shared by every conversation created from an Agent. */
 struct AgentOptions {
@@ -103,7 +103,7 @@ struct AgentOptions {
   CompactionOptions compaction;
   std::vector<Tool> tools;
   std::shared_ptr<MemoryManager> memory;
-  MemoryWriteMode memory_write_mode{MemoryWriteMode::ToolDriven};
+  MemoryWriteMode memory_write_mode{MemoryWriteMode::Default};
 };
 
 /** One independent conversation with an Agent. */

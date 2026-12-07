@@ -158,7 +158,7 @@ TEST_CASE("Memory write tool persists a user fact") {
   std::filesystem::remove_all(directory);
 }
 
-TEST_CASE("A dedicated pass saves a model-selected fact before the normal agent loop") {
+TEST_CASE("A separate pass saves a model-selected fact before the normal agent loop") {
   const auto directory = std::filesystem::temp_directory_path() / "agents-sdk-dedicated-memory-test";
   std::filesystem::remove_all(directory);
   auto store = agents_sdk::FileMemoryStore::create({
@@ -175,7 +175,7 @@ TEST_CASE("A dedicated pass saves a model-selected fact before the normal agent 
   auto agent = make_agent(model, {
       .system_prompt = "Answer the user.",
       .memory = agents_sdk::MemoryManager::create({.stores = {store}}),
-      .memory_write_mode = agents_sdk::MemoryWriteMode::DedicatedPass,
+      .memory_write_mode = agents_sdk::MemoryWriteMode::SeparatePass,
   });
   const auto tools = agent.tool_definitions();
   REQUIRE(tools.size() == 1);
@@ -217,7 +217,7 @@ TEST_CASE("A dedicated memory pass does not save a proposal supported only by a 
   });
   auto agent = make_agent(model, {
       .memory = agents_sdk::MemoryManager::create({.stores = {store}}),
-      .memory_write_mode = agents_sdk::MemoryWriteMode::DedicatedPass,
+      .memory_write_mode = agents_sdk::MemoryWriteMode::SeparatePass,
   });
   auto reply = agent.start_conversation().run("What's the weather in Toronto?");
   REQUIRE(reply);
@@ -236,7 +236,7 @@ TEST_CASE("A dedicated memory pass acknowledges a standalone saved fact directly
   });
   auto agent = make_agent(model, {
       .memory = agents_sdk::MemoryManager::create({.stores = {store}}),
-      .memory_write_mode = agents_sdk::MemoryWriteMode::DedicatedPass,
+      .memory_write_mode = agents_sdk::MemoryWriteMode::SeparatePass,
   });
   auto reply = agent.start_conversation().run("I live in Toronto.");
   REQUIRE(reply);
@@ -260,7 +260,7 @@ TEST_CASE("An invalid dedicated memory proposal leaves preferences intact and al
   });
   auto agent = make_agent(model, {
       .memory = agents_sdk::MemoryManager::create({.stores = {store}}),
-      .memory_write_mode = agents_sdk::MemoryWriteMode::DedicatedPass,
+      .memory_write_mode = agents_sdk::MemoryWriteMode::SeparatePass,
   });
   bool rejected = false;
   auto reply = agent.start_conversation().run("I live in Seattle.", [&](const agents_sdk::AgentEvent &event) {

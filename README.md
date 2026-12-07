@@ -61,7 +61,7 @@ Create a `FileMemoryStore` for a local Markdown directory, register it with a `M
 
 The startup budget defaults to 8 KiB, split among the registered stores. Within each store, the SDK loads complete `.md` files in filename order and skips files that exceed the remaining budget. `MemoryManagerOptions::startup_context_max_bytes` controls the budget. When file tools are enabled, the SDK presents each store description once in the initial context. Use the description to tell the model which facts the store should hold and which file to use. [File memory API](include/agents_sdk/memory.hpp)
 
-`AgentOptions::memory_write_mode` defaults to `MemoryWriteMode::ToolDriven`, where the main model chooses when to call memory tools. Set it to `MemoryWriteMode::DedicatedPass` to let a separate model call propose one labeled Markdown entry per turn. The SDK checks that the proposal quotes the latest user message, then inserts or replaces the entry while preserving unrelated text. If the saved fact covers the full message, the SDK returns a save receipt. Otherwise, the main agent continues with the save result in context and read-only built-in memory tools.
+`AgentOptions::memory_write_mode` defaults to `MemoryWriteMode::Default`, where the main model chooses when to call memory tools. Set it to `MemoryWriteMode::SeparatePass` to let a separate model call propose one labeled Markdown entry per turn. The SDK checks that the proposal quotes the latest user message, then inserts or replaces the entry while preserving unrelated text. If the saved fact covers the full message, the SDK returns a save receipt. Otherwise, the main agent continues with the save result in context and read-only built-in memory tools.
 
 ## Build options
 

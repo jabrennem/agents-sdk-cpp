@@ -23,9 +23,9 @@ Type `/sessions` to list saved conversations, then `/resume ID` to pick one up a
 
 The `user_memory` store keeps weather preferences and recurring locations as Markdown in `~/.weather-agent/memory/`. To try recall, save a home city and temperature unit in `preferences.md`, for example `- Home city: Myrtle Beach, SC` and `- Temperature unit: Fahrenheit` on separate lines. Type `/new` or restart the agent, then ask **“What's the weather where I live?”** The SDK loads the saved preferences into context before the first model call. Use `/prompt` after the forecast to inspect what the model received.
 
-The example enables `MemoryWriteMode::DedicatedPass`. Try **“I live in Myrtle Beach, SC.”** The terminal reports a successful save with `Memory saved`. You can also state the fact alongside a forecast request. To compare with model-directed file tools, set `.memory_write_mode` to `MemoryWriteMode::ToolDriven` and rebuild.
+The example enables `MemoryWriteMode::SeparatePass`. Try **“I live in Myrtle Beach, SC.”** The terminal reports a successful save with `Memory saved`. You can also state the fact alongside a forecast request. To compare with model-directed file tools, set `.memory_write_mode` to `MemoryWriteMode::Default` and rebuild.
 
-In dedicated mode, `read_memory_file` lets the model inspect a memory file on demand, for example when you ask what is saved or when a file did not fit in startup context. The usual hometown forecast can use the preferences already loaded at startup.
+In separate-pass mode, `read_memory_file` lets the model inspect a memory file on demand, for example when you ask what is saved or when a file did not fit in startup context. The usual hometown forecast can use the preferences already loaded at startup.
 
 Use `/activity` to inspect saves and tool calls from the last turn. Use `/prompt` to see the latest rendered model prompt in the current conversation, including the dedicated memory prompt when it was the only model pass. The harness keeps it in memory until another model pass or a session switch.
 

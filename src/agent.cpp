@@ -193,7 +193,7 @@ std::string initial_system_context(const AgentOptions &options) {
     context += options.steering->system_context();
   }
   if (options.memory) {
-    if (options.memory_write_mode == MemoryWriteMode::ToolDriven &&
+    if (options.memory_write_mode == MemoryWriteMode::Default &&
         options.memory->file_tools_enabled() && !options.memory->stores().empty()) {
       if (!context.empty())
         context += "\n\n";
@@ -461,7 +461,7 @@ void Agent::set_memory(std::shared_ptr<MemoryManager> memory) {
                                                 params.value("store", ""));
           return result ? ToolResult{true, result.value()} : ToolResult{false, result.error().message};
         });
-    if (options_.memory_write_mode == MemoryWriteMode::DedicatedPass)
+    if (options_.memory_write_mode == MemoryWriteMode::SeparatePass)
       return;
     register_file_tool(
         "write_memory_file",
@@ -654,7 +654,7 @@ Expected<RunResult> Conversation::run(
   std::vector<std::chrono::milliseconds> model_generation_times;
   std::optional<std::size_t> reused_prompt_tokens{0};
   std::string memory_result;
-  if (options_->memory_write_mode == MemoryWriteMode::DedicatedPass && memory_ &&
+  if (options_->memory_write_mode == MemoryWriteMode::SeparatePass && memory_ &&
       !memory_->stores().empty()) {
     const auto started = std::chrono::steady_clock::now();
     auto update = run_memory_pass(callback, stop_token);

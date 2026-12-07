@@ -175,7 +175,7 @@ TEST_CASE("TerminalHarness reports the prompt and activity for a dedicated memor
   auto agent = Agent::create({
       .model = model,
       .memory = MemoryManager::create({.stores = {store}}),
-      .memory_write_mode = MemoryWriteMode::DedicatedPass,
+      .memory_write_mode = MemoryWriteMode::SeparatePass,
   });
   std::ostringstream output;
   auto harness = TerminalHarness::create({.agent = std::move(agent), .output = &output});

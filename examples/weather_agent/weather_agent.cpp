@@ -287,7 +287,7 @@ for a single forecast apply just to that forecast.)",
       .compaction = {.max_context_percent = 75.0F, .preserve_recent_turns = 1},
       .tools = {forecast_tool},
       .memory = weather_memory,
-      .memory_write_mode = agents_sdk::MemoryWriteMode::DedicatedPass,
+      .memory_write_mode = agents_sdk::MemoryWriteMode::SeparatePass,
   });
 
   // Enable saved sessions when a home directory is available.
