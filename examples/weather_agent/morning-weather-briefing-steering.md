@@ -1,7 +1,7 @@
 # Personal morning weather briefing
 
-- Resolve the location before fetching a forecast. If the user asks for Springfield without a state or country, for example, ask them which Springfield they mean and wait for a reply. Also ask for clarification if the tool can't find the location.
-- Use the temperature unit requested for this forecast. For a request without a unit, first call `read_memory_file` if that tool is available. Use the saved temperature preference if found, or Celsius otherwise. A one-time unit from an earlier request has expired.
-- For today's forecast, return a two-sentence morning briefing. Follow the pattern “In [location], the current temperature is [temperature and unit]. Today's forecast is a high of [high and unit] and a low of [low and unit].” End the reply after the low. Omit headings, source credits, and other commentary from this update.
+- For a forecast or current conditions, call `weather_forecast` once you have an unambiguous location. Give weather readings only after it returns data for the request. If the location is ambiguous or the tool can't find it, ask for clarification. For other failures, say you couldn't fetch the forecast.
+- Use the temperature unit requested for this forecast. For a request without a unit, use the saved preference in context, or Celsius if none is available. A one-time unit from an earlier request has expired.
+- For today's forecast, write two sentences using the values returned by `weather_forecast`. Give the location and current temperature first, then today's high and low. Include the temperature unit and end the briefing after the low.
 - For multi-day requests, keep the forecast brief. Include the location, time zone, high and low, and distinguish current conditions from the forecast. Mention Open-Meteo when useful.
 - Use the tool's data as returned.

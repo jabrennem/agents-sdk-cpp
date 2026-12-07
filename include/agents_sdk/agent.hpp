@@ -89,6 +89,9 @@ struct Tool {
   static Tool create(ToolOptions options);
 };
 
+/** Controls how a conversation writes durable memory. */
+enum class MemoryWriteMode { ToolDriven, DedicatedPass };
+
 /** Immutable behavior shared by every conversation created from an Agent. */
 struct AgentOptions {
   std::shared_ptr<Model> model;
@@ -100,6 +103,7 @@ struct AgentOptions {
   CompactionOptions compaction;
   std::vector<Tool> tools;
   std::shared_ptr<MemoryManager> memory;
+  MemoryWriteMode memory_write_mode{MemoryWriteMode::ToolDriven};
 };
 
 /** One independent conversation with an Agent. */
@@ -120,7 +124,7 @@ public:
   // Returns the history of messages in this conversation.
   [[nodiscard]] const std::vector<Message> &history() const;
   [[nodiscard]] ConversationSnapshot snapshot() const;
-  /** Returns rendered model-facing context usage before temporary memory injection. */
+  /** Returns rendered model-facing context usage, including startup memory. */
   [[nodiscard]] Expected<ContextUsage> context_usage() const;
   void clear();
 
@@ -131,6 +135,11 @@ private:
       std::shared_ptr<const AgentOptions> options,
       std::shared_ptr<MemoryManager> memory
   );
+  struct MemoryUpdate {
+    std::string fact;
+    bool covers_message{false};
+  };
+  Expected<MemoryUpdate> run_memory_pass(const EventCallback &callback, std::stop_token stop_token);
 
   std::shared_ptr<Model> model_;
   std::shared_ptr<const AgentOptions> options_;

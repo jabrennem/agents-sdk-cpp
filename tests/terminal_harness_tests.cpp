@@ -165,6 +165,37 @@ TEST_CASE("TerminalHarness displays only the latest prompt in the active session
   CHECK(model->requests().size() == 2);
 }
 
+TEST_CASE("TerminalHarness reports the prompt and activity for a dedicated memory save") {
+  SessionDirectory directory;
+  auto store = FileMemoryStore::create({.name = "user", .path = directory.path.string()});
+  auto extraction = FakeStep::final(
+      R"({"store":"user","path":"preferences.md","label":"Home city","value":"Seattle","evidence":"I live in Seattle."})");
+  extraction.rendered_prompt = "Rendered memory extraction prompt";
+  auto model = std::make_shared<FakeModel>(std::vector{extraction});
+  auto agent = Agent::create({
+      .model = model,
+      .memory = MemoryManager::create({.stores = {store}}),
+      .memory_write_mode = MemoryWriteMode::DedicatedPass,
+  });
+  std::ostringstream output;
+  auto harness = TerminalHarness::create({.agent = std::move(agent), .output = &output});
+  std::istringstream input("I live in Seattle.\n/activity\n/prompt\n/new\n/activity\n/prompt\n/quit\n");
+
+  REQUIRE(harness.run_interactive(input));
+
+  const auto text = output.str();
+  const auto pass = text.find("Model pass 1");
+  const auto prompt = text.find("Rendered memory extraction prompt");
+  REQUIRE(pass != std::string::npos);
+  REQUIRE(prompt != std::string::npos);
+  CHECK(text.substr(pass, prompt - pass).find("Memory saved: Home city: Seattle") != std::string::npos);
+  CHECK(text.substr(pass, prompt - pass).find("No tool calls") == std::string::npos);
+  CHECK(text.find("No tool calls in the last turn.", prompt) != std::string::npos);
+  CHECK(text.find("No prompt has been captured in this session.", prompt) != std::string::npos);
+  CHECK(text.find("\"evidence\"") == std::string::npos);
+  CHECK(model->requests().size() == 1);
+}
+
 TEST_CASE("TerminalHarness can toggle reasoning without submitting a model prompt") {
   auto model = std::make_shared<FakeModel>(std::vector{
       FakeStep::final("First answer", "Hidden by default"),

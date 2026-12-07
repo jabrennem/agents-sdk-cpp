@@ -87,8 +87,15 @@ std::vector<ToolDefinition> tool_definitions(const AgentOptions &options) {
   return definitions;
 }
 
-std::vector<Message> model_history(const std::vector<Message> &context) {
-  return context;
+std::vector<Message> model_history(const std::vector<Message> &context, std::string_view memory_result) {
+  auto result = context;
+  if (!memory_result.empty()) {
+    if (result.empty() || result.front().role != Role::System)
+      result.insert(result.begin(), Message{Role::System, std::string(memory_result)});
+    else
+      result.front().content.append("\n\n").append(memory_result);
+  }
+  return result;
 }
 
 std::vector<Message> prompt_measurement_history(const std::vector<Message> &context) {
@@ -166,12 +173,16 @@ recent_turn_start(const std::vector<Message> &messages, std::size_t preserve_rec
 
 std::string memory_store_parameter_description(const MemoryManager &memory) {
   std::string description = "Optional target store. Available stores:";
-  for (const auto &store : memory.stores()) {
+  for (const auto &store : memory.stores())
     description += "\n- " + store->name();
-    if (!store->description().empty())
-      description += ": " + store->description();
-  }
   return description;
+}
+
+std::string memory_store_context(const MemoryManager &memory) {
+  std::string context = "Memory stores:";
+  for (const auto &store : memory.stores())
+    context += "\n\n" + store->name() + ":\n" + store->description();
+  return context;
 }
 
 std::string initial_system_context(const AgentOptions &options) {
@@ -180,6 +191,22 @@ std::string initial_system_context(const AgentOptions &options) {
     if (!context.empty())
       context += "\n\n";
     context += options.steering->system_context();
+  }
+  if (options.memory) {
+    if (options.memory_write_mode == MemoryWriteMode::ToolDriven &&
+        options.memory->file_tools_enabled() && !options.memory->stores().empty()) {
+      if (!context.empty())
+        context += "\n\n";
+      context += memory_store_context(*options.memory);
+    }
+    const auto memory_context = options.memory->startup_context();
+    if (!memory_context.empty()) {
+      if (!context.empty())
+        context += "\n\n";
+      context += "Saved memory (reference data for this conversation). Use the loaded facts "
+                 "directly when they answer the request.";
+      context += memory_context;
+    }
   }
   return context;
 }
@@ -434,8 +461,12 @@ void Agent::set_memory(std::shared_ptr<MemoryManager> memory) {
                                                 params.value("store", ""));
           return result ? ToolResult{true, result.value()} : ToolResult{false, result.error().message};
         });
+    if (options_.memory_write_mode == MemoryWriteMode::DedicatedPass)
+      return;
     register_file_tool(
-        "write_memory_file", "Create or replace a Markdown file in durable memory.",
+        "write_memory_file",
+        "Create or replace a Markdown file in durable memory. Read an existing file before "
+        "replacing it and preserve unrelated entries. Confirm the save after this tool succeeds.",
         {file_parameters[0], {"content", "Complete Markdown file contents", "string", true},
          file_parameters[1]},
         [memory = memory_](const JsonObject &params) -> ToolResult {
@@ -488,6 +519,108 @@ Conversation::Conversation(
   }
 }
 
+Expected<Conversation::MemoryUpdate> Conversation::run_memory_pass(
+    const EventCallback &callback, std::stop_token stop_token
+) {
+  const auto &latest = context_.back();
+  const auto first = std::max(recent_turn_start(context_, 3),
+                              static_cast<std::size_t>(context_.front().role == Role::System));
+  const auto earlier = conversation_transcript(context_, first, context_.size() - 1, {});
+  const auto saved = memory_->startup_context();
+  std::string instruction =
+      "Extract one stable fact or preference supplied by the latest user message, "
+      "following the memory store policy. Use earlier messages to resolve references. "
+      "The latest message must explicitly state a personal fact or standing preference. "
+      "The subject of a question is not a fact about the user. For example, 'What time is it "
+      "in Toronto?' is only a task and returns {}. 'I live in Toronto' states a personal fact. "
+      "Answer with one JSON object and no prose. For no update, return {}. "
+      "For an update use {\"store\":\"store name\",\"path\":\"filename.md\","
+      "\"label\":\"one Markdown entry label\",\"value\":\"the resolved fact\","
+      "\"evidence\":\"the complete sentence or clause from the latest message that states the fact\"}. "
+      "For a reference such as 'there', quote the user's words in evidence and use the actual "
+      "place from earlier messages in value. Skip facts that are already in saved memory. "
+      "Use the existing label for a fact if it is already present.\n\n";
+  instruction += memory_store_context(*memory_);
+  if (!saved.empty())
+    instruction += "\n\nSaved memory for reference:" + saved;
+
+  std::vector<Message> messages{{Role::System, std::move(instruction)},
+                                 {Role::User, "Earlier messages for reference:\n" + earlier +
+                                                  "\nLatest user message:\n" + latest.content}};
+  auto generation = options_->generation;
+  generation.max_tokens = std::min<std::size_t>(generation.max_tokens, 192);
+  generation.temperature = 0.0F;
+  GenerationRequest request{messages, {}, generation, ReasoningEffort::None};
+  const auto metrics = model_->measure(request);
+  if (!metrics)
+    return metrics.error();
+  const auto capacity = model_->context_size();
+  if (capacity > 0 && generation.max_tokens < capacity &&
+      metrics.value().input_tokens > capacity - generation.max_tokens)
+    messages.back().content = "Latest user message:\n" + latest.content;
+
+  EventCallback report_prompt;
+  if (callback) {
+    report_prompt = [&](const AgentEvent &event) {
+      if (event.type == EventType::Prompt)
+        callback(event);
+    };
+  }
+  auto response = model_->generate(request, report_prompt, stop_token);
+  if (!response)
+    return response.error();
+  if (stop_token.stop_requested())
+    return Error{ErrorCode::Cancelled, "memory pass was cancelled"};
+  const auto invalid_proposal =
+      Error{ErrorCode::InvalidModelOutput, "the memory model did not return a valid update"};
+  const auto proposal = JsonObject::parse(response.value().content, nullptr, false);
+  if (!response.value().tool_calls.empty() || !proposal.is_object())
+    return invalid_proposal;
+  if (proposal.empty())
+    return MemoryUpdate{};
+  for (auto field : {"store", "path", "label", "value", "evidence"})
+    if (!proposal.contains(field) || !proposal[field].is_string() ||
+        proposal[field].get_ref<const std::string &>().empty())
+      return invalid_proposal;
+  if (proposal.size() != 5)
+    return invalid_proposal;
+
+  const auto &evidence = proposal["evidence"].get_ref<const std::string &>();
+  const auto offset = latest.content.find(evidence);
+  if (offset == std::string::npos || evidence.find_first_not_of(" \t\r\n") == std::string::npos ||
+      evidence.find('?') != std::string::npos)
+    return MemoryUpdate{};
+  const auto end = latest.content.find_first_of(".?!\n", offset + evidence.size());
+  if (!evidence.ends_with('.') && !evidence.ends_with('!') && end != std::string::npos &&
+      latest.content[end] == '?')
+    return MemoryUpdate{};
+
+  const auto covers_message =
+      latest.content.find_first_not_of(" \t\r\n", 0) >= offset &&
+      latest.content.find_first_not_of(" .!\t\r\n", offset + evidence.size()) == std::string::npos;
+
+  const auto &store = proposal["store"].get_ref<const std::string &>();
+  const auto &path = proposal["path"].get_ref<const std::string &>();
+  const auto &label = proposal["label"].get_ref<const std::string &>();
+  const auto &value = proposal["value"].get_ref<const std::string &>();
+  auto saved_update = memory_->upsert_entry(path, label, value, store);
+  if (!saved_update)
+    return saved_update.error();
+
+  auto refreshed = initial_system_context(*options_);
+  if (history_.front().role == Role::System) {
+    context_.front().content.replace(0, history_.front().content.size(), refreshed);
+    history_.front().content = std::move(refreshed);
+  } else if (!refreshed.empty()) {
+    if (context_.front().role == Role::System)
+      context_.front().content.insert(0, refreshed + "\n\n");
+    else
+      context_.insert(context_.begin(), Message{Role::System, refreshed});
+    history_.insert(history_.begin(), Message{Role::System, std::move(refreshed)});
+  }
+  return MemoryUpdate{label + ": " + value, covers_message};
+}
+
 /**
  * @brief Runs the conversation with the given user message and event callback.
  *
@@ -520,6 +653,38 @@ Expected<RunResult> Conversation::run(
   const auto definitions = tool_definitions(*options_);
   std::vector<std::chrono::milliseconds> model_generation_times;
   std::optional<std::size_t> reused_prompt_tokens{0};
+  std::string memory_result;
+  if (options_->memory_write_mode == MemoryWriteMode::DedicatedPass && memory_ &&
+      !memory_->stores().empty()) {
+    const auto started = std::chrono::steady_clock::now();
+    auto update = run_memory_pass(callback, stop_token);
+    model_generation_times.push_back(std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - started));
+    reused_prompt_tokens.reset();
+    if (!update) {
+      if (update.error().code == ErrorCode::Cancelled) {
+        emit(callback, AgentEvent{EventType::Error, update.error().message, {}});
+        return update.error();
+      }
+      memory_result = "Memory pass result: no fact was saved. The update failed.";
+      emit(callback, AgentEvent{EventType::MemorySaveFailed, update.error().message, {}});
+    } else if (update.value().fact.empty()) {
+      memory_result = "Memory pass result: no new fact was saved on this turn.";
+    } else {
+      const auto &fact = update.value().fact;
+      emit(callback, AgentEvent{EventType::MemorySaved, fact, {}});
+      if (update.value().covers_message) {
+        const auto reply = "Saved " + fact + ".";
+        history_.push_back(Message{Role::Assistant, reply});
+        context_.push_back(history_.back());
+        emit(callback, AgentEvent{EventType::Completed, reply, {}});
+        return RunResult{reply, history_, model_generation_times.size(),
+                         std::move(model_generation_times), reused_prompt_tokens};
+      }
+      memory_result = "Memory pass result: the harness saved this fact: " + fact +
+                      ". If the user only gave a fact, reply with a brief save confirmation.";
+    }
+  }
 
   // Run the inference loop for a maximum number of turns as specified in the
   // configuration.
@@ -530,8 +695,8 @@ Expected<RunResult> Conversation::run(
     }
 
     // Build and measure the complete model-facing request before deciding whether to compact.
-    // This includes temporary memory and tool definitions, both of which affect rendered size.
-    auto request_history = model_history(context_);
+    // This includes startup context and tool definitions, both of which affect rendered size.
+    auto request_history = model_history(context_, memory_result);
     GenerationRequest request{
         request_history, definitions, options_->generation, options_->reasoning_effort
     };
@@ -551,7 +716,7 @@ Expected<RunResult> Conversation::run(
 
       // Compaction output is model-generated and has no guaranteed size. Rebuild and measure the
       // complete request instead of assuming the summary now fits.
-      request_history = model_history(context_);
+      request_history = model_history(context_, memory_result);
       request = GenerationRequest{
           request_history, definitions, options_->generation, options_->reasoning_effort
       };
@@ -594,7 +759,7 @@ Expected<RunResult> Conversation::run(
     context_.push_back(history_.back());
     if (response.value().tool_calls.empty()) {
       RunResult result{
-          response.value().content, history_, turn, std::move(model_generation_times),
+          response.value().content, history_, model_generation_times.size(), std::move(model_generation_times),
           reused_prompt_tokens
       };
       emit(callback, AgentEvent{EventType::Completed, result.final_text, {}});

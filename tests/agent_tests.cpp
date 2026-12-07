@@ -102,17 +102,29 @@ TEST_CASE("Agents expose registered tool definitions") {
 
 TEST_CASE("Memory exposes file tools without legacy memory tools by default") {
   auto model = std::make_shared<agents_sdk::FakeModel>(std::vector<agents_sdk::FakeStep>{});
-  auto store = agents_sdk::MemoryStore::create({
+  const std::string policy = "Save standing preferences to preferences.md.";
+  auto store = agents_sdk::FileMemoryStore::create({
       .name = "memory",
       .path = (std::filesystem::temp_directory_path() / "agents-sdk-memory-tools-test").string(),
+      .description = policy,
   });
   auto agent = make_agent(model, {.memory = agents_sdk::MemoryManager::create({.stores = {store}})});
+
+  const auto conversation = agent.start_conversation();
+  REQUIRE_FALSE(conversation.history().empty());
+  const auto &initial_context = conversation.history().front().content;
+  const auto policy_start = initial_context.find(policy);
+  REQUIRE(policy_start != std::string::npos);
+  CHECK(initial_context.find(policy, policy_start + policy.size()) == std::string::npos);
 
   const auto definitions = agent.tool_definitions();
   std::vector<std::string> names;
   names.reserve(definitions.size());
-  for (const auto &definition : definitions)
+  for (const auto &definition : definitions) {
     names.push_back(definition.name);
+    CHECK(definition.parameters_json.find(policy) == std::string::npos);
+    CHECK(definition.parameters_json.find("Available stores:\\n- memory") != std::string::npos);
+  }
 
   CHECK(std::find(names.begin(), names.end(), "read_memory_file") != names.end());
   CHECK(std::find(names.begin(), names.end(), "write_memory_file") != names.end());
@@ -123,7 +135,7 @@ TEST_CASE("Memory exposes file tools without legacy memory tools by default") {
 TEST_CASE("Memory write tool persists a user fact") {
   const auto directory = std::filesystem::temp_directory_path() / "agents-sdk-memory-write-tool-test";
   std::filesystem::remove_all(directory);
-  auto store = agents_sdk::MemoryStore::create({.name = "memory", .path = directory.string()});
+  auto store = agents_sdk::FileMemoryStore::create({.name = "memory", .path = directory.string()});
   auto model = std::make_shared<agents_sdk::FakeModel>(std::vector<agents_sdk::FakeStep>{
       agents_sdk::FakeStep::calls(
           {{"memory-call", "write_memory_file",
@@ -143,6 +155,179 @@ TEST_CASE("Memory write tool persists a user fact") {
   auto content = store->read_file("MEMORY.md");
   REQUIRE(content);
   CHECK(content.value() == "# User facts\n- Prefers Fahrenheit.\n");
+  std::filesystem::remove_all(directory);
+}
+
+TEST_CASE("A dedicated pass saves a model-selected fact before the normal agent loop") {
+  const auto directory = std::filesystem::temp_directory_path() / "agents-sdk-dedicated-memory-test";
+  std::filesystem::remove_all(directory);
+  auto store = agents_sdk::FileMemoryStore::create({
+      .name = "user", .path = directory.string(), .description = "Keep home cities in preferences.md."
+  });
+  REQUIRE(store->write_file("preferences.md", "- Temperature unit: Fahrenheit\n- Home city: Seattle\n"));
+  auto model = std::make_shared<agents_sdk::FakeModel>(std::vector<agents_sdk::FakeStep>{
+      agents_sdk::FakeStep::final("{}"),
+      agents_sdk::FakeStep::final("Here is the weather in Myrtle Beach."),
+      agents_sdk::FakeStep::final(
+          R"({"store":"user","path":"preferences.md","label":"Home city","value":"Myrtle Beach, SC","evidence":"I live there."})"),
+      agents_sdk::FakeStep::final("Saved."),
+  });
+  auto agent = make_agent(model, {
+      .system_prompt = "Answer the user.",
+      .memory = agents_sdk::MemoryManager::create({.stores = {store}}),
+      .memory_write_mode = agents_sdk::MemoryWriteMode::DedicatedPass,
+  });
+  const auto tools = agent.tool_definitions();
+  REQUIRE(tools.size() == 1);
+  CHECK(tools.front().name == "read_memory_file");
+
+  auto conversation = agent.start_conversation();
+  REQUIRE(conversation.run("What's the weather in Myrtle Beach, SC?"));
+  bool saved = false;
+  auto reply = conversation.run("I live there. What's the forecast for tomorrow?", [&](const agents_sdk::AgentEvent &event) {
+    if (event.type == agents_sdk::EventType::MemorySaved)
+      saved = event.text == "Home city: Myrtle Beach, SC";
+  });
+  REQUIRE(reply);
+  CHECK(reply.value().inference_turns == 2);
+  CHECK(saved);
+  REQUIRE(model->requests().size() == 4);
+  CHECK(model->requests()[2].back().content.find("What's the weather in Myrtle Beach, SC?") !=
+        std::string::npos);
+  CHECK(model->requests()[2].front().content.find("Keep home cities in preferences.md.") !=
+        std::string::npos);
+  const auto &main_context = model->requests()[3].front().content;
+  CHECK(main_context.find("- Home city: Myrtle Beach, SC") != std::string::npos);
+  CHECK(main_context.find("Seattle") == std::string::npos);
+  CHECK(main_context.find("the harness saved this fact") != std::string::npos);
+  const auto contents = store->read_file("preferences.md");
+  REQUIRE(contents);
+  CHECK(contents.value() == "- Temperature unit: Fahrenheit\n- Home city: Myrtle Beach, SC\n");
+  std::filesystem::remove_all(directory);
+}
+
+TEST_CASE("A dedicated memory pass does not save a proposal supported only by a question") {
+  const auto directory = std::filesystem::temp_directory_path() / "agents-sdk-memory-question-test";
+  std::filesystem::remove_all(directory);
+  auto store = agents_sdk::FileMemoryStore::create("user", directory.string());
+  auto model = std::make_shared<agents_sdk::FakeModel>(std::vector<agents_sdk::FakeStep>{
+      agents_sdk::FakeStep::final(
+          R"({"store":"user","path":"preferences.md","label":"Home city","value":"Toronto","evidence":"Toronto"})"),
+      agents_sdk::FakeStep::final("Here's the forecast."),
+  });
+  auto agent = make_agent(model, {
+      .memory = agents_sdk::MemoryManager::create({.stores = {store}}),
+      .memory_write_mode = agents_sdk::MemoryWriteMode::DedicatedPass,
+  });
+  auto reply = agent.start_conversation().run("What's the weather in Toronto?");
+  REQUIRE(reply);
+  CHECK(reply.value().inference_turns == 2);
+  CHECK_FALSE(std::filesystem::exists(directory / "preferences.md"));
+  std::filesystem::remove_all(directory);
+}
+
+TEST_CASE("A dedicated memory pass acknowledges a standalone saved fact directly") {
+  const auto directory = std::filesystem::temp_directory_path() / "agents-sdk-memory-receipt-test";
+  std::filesystem::remove_all(directory);
+  auto store = agents_sdk::FileMemoryStore::create("user", directory.string());
+  auto model = std::make_shared<agents_sdk::FakeModel>(std::vector<agents_sdk::FakeStep>{
+      agents_sdk::FakeStep::final(
+          R"({"store":"user","path":"preferences.md","label":"Home city","value":"Toronto","evidence":"I live in Toronto"})"),
+  });
+  auto agent = make_agent(model, {
+      .memory = agents_sdk::MemoryManager::create({.stores = {store}}),
+      .memory_write_mode = agents_sdk::MemoryWriteMode::DedicatedPass,
+  });
+  auto reply = agent.start_conversation().run("I live in Toronto.");
+  REQUIRE(reply);
+  CHECK(reply.value().inference_turns == 1);
+  CHECK(reply.value().final_text == "Saved Home city: Toronto.");
+  const auto contents = store->read_file("preferences.md");
+  REQUIRE(contents);
+  CHECK(contents.value() == "- Home city: Toronto\n");
+  std::filesystem::remove_all(directory);
+}
+
+TEST_CASE("An invalid dedicated memory proposal leaves preferences intact and allows a reply") {
+  const auto directory = std::filesystem::temp_directory_path() / "agents-sdk-invalid-memory-test";
+  std::filesystem::remove_all(directory);
+  auto store = agents_sdk::FileMemoryStore::create("user", directory.string());
+  REQUIRE(store->write_file("preferences.md", "- Temperature unit: Fahrenheit\n"));
+  auto model = std::make_shared<agents_sdk::FakeModel>(std::vector<agents_sdk::FakeStep>{
+      agents_sdk::FakeStep::final(
+          R"({"store":"user","path":"../preferences.md","label":"Home city","value":"Seattle","evidence":"I live in Seattle."})"),
+      agents_sdk::FakeStep::final("I couldn't save that."),
+  });
+  auto agent = make_agent(model, {
+      .memory = agents_sdk::MemoryManager::create({.stores = {store}}),
+      .memory_write_mode = agents_sdk::MemoryWriteMode::DedicatedPass,
+  });
+  bool rejected = false;
+  auto reply = agent.start_conversation().run("I live in Seattle.", [&](const agents_sdk::AgentEvent &event) {
+    rejected = rejected || event.type == agents_sdk::EventType::MemorySaveFailed;
+  });
+  REQUIRE(reply);
+  CHECK(rejected);
+  CHECK(reply.value().final_text == "I couldn't save that.");
+  const auto contents = store->read_file("preferences.md");
+  REQUIRE(contents);
+  CHECK(contents.value() == "- Temperature unit: Fahrenheit\n");
+  std::filesystem::remove_all(directory);
+}
+
+TEST_CASE("Startup context loads multiple file stores without registering memory tools") {
+  const auto directory = std::filesystem::temp_directory_path() / "agents-sdk-startup-memory-test";
+  std::filesystem::remove_all(directory);
+  auto user = agents_sdk::FileMemoryStore::create("user", (directory / "user").string());
+  auto project = agents_sdk::FileMemoryStore::create("project", (directory / "project").string());
+  REQUIRE(user->write_file("01-large.md", std::string(512, 'x')));
+  REQUIRE(user->write_file("preferences.md", "- Home city: Myrtle Beach, SC\n"));
+  REQUIRE(project->write_file("project.md", "- Use Catch2\n"));
+  auto model = std::make_shared<agents_sdk::FakeModel>(
+      std::vector<agents_sdk::FakeStep>{agents_sdk::FakeStep::final("done")}
+  );
+  auto agent = make_agent(model, {.memory = agents_sdk::MemoryManager::create({
+                                     .stores = {user, project},
+                                     .file_tools_enabled = false,
+                                     .startup_context_max_bytes = 256,
+                                 })});
+  CHECK(agent.tool_definitions().empty());
+  REQUIRE(agent.start_conversation().run("What's the weather where I live?"));
+  REQUIRE(model->requests().size() == 1);
+  const auto &messages = model->requests().front();
+  REQUIRE(messages.size() == 2);
+  CHECK(messages.front().role == agents_sdk::Role::System);
+  CHECK(messages.front().content.find("preferences.md (store: user)\n- Home city: Myrtle Beach, SC") !=
+        std::string::npos);
+  CHECK(messages.front().content.find("project.md (store: project)\n- Use Catch2") !=
+        std::string::npos);
+  CHECK(messages.front().content.find("01-large.md") == std::string::npos);
+  std::filesystem::remove_all(directory);
+}
+
+TEST_CASE("Clear and resume load current file memory from disk") {
+  const auto directory = std::filesystem::temp_directory_path() / "agents-sdk-reload-memory-test";
+  std::filesystem::remove_all(directory);
+  auto store = agents_sdk::FileMemoryStore::create({.name = "user", .path = directory.string()});
+  REQUIRE(store->write_file("preferences.md", "- Temperature unit: Celsius\n"));
+  auto model = std::make_shared<agents_sdk::FakeModel>(
+      std::vector<agents_sdk::FakeStep>{agents_sdk::FakeStep::final("done")}
+  );
+  auto agent = make_agent(model, {.memory = agents_sdk::MemoryManager::create({.stores = {store}})});
+  auto conversation = agent.start_conversation();
+  REQUIRE(conversation.run("Hello"));
+  const auto snapshot = conversation.snapshot();
+  REQUIRE(snapshot.context.size() == 2);
+  CHECK(snapshot.context.front().role == agents_sdk::Role::User);
+
+  REQUIRE(store->write_file("preferences.md", "- Temperature unit: Fahrenheit\n"));
+  auto restored = agent.restore_conversation(snapshot);
+  REQUIRE(restored);
+  CHECK(restored.value().history().front().content.find("Fahrenheit") != std::string::npos);
+  CHECK(restored.value().history().front().content.find("Celsius") == std::string::npos);
+  conversation.clear();
+  REQUIRE(conversation.history().size() == 1);
+  CHECK(conversation.history().front().content.find("Fahrenheit") != std::string::npos);
   std::filesystem::remove_all(directory);
 }
 
@@ -227,7 +412,7 @@ TEST_CASE("Steering rejects unreadable files") {
 TEST_CASE("Markdown memory file operations stay inside the memory directory") {
   const auto directory = std::filesystem::temp_directory_path() / "agents-sdk-markdown-file-test";
   std::filesystem::remove_all(directory);
-  auto store = agents_sdk::MemoryStore::create({.name = "memory", .path = directory.string()});
+  auto store = agents_sdk::FileMemoryStore::create({.name = "memory", .path = directory.string()});
 
   REQUIRE(store->write_file("project_context.md", "# Project\n"));
   REQUIRE(store->write_file("MEMORY.md", "# Memory\n"));

@@ -1,10 +1,10 @@
 #include "agents_sdk/session_store.hpp"
+#include "staging_directory.hpp"
 
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <fstream>
-#include <random>
 #include <stdexcept>
 #include <utility>
 
@@ -26,15 +26,6 @@ Error storage_error(std::string message) {
 
 bool valid_id(std::string_view id) {
   return id.size() == 32 && id.find_first_not_of(kHex) == std::string_view::npos;
-}
-
-std::string random_id() {
-  std::random_device random;
-  std::uniform_int_distribution<std::size_t> digit(0, kHex.size() - 1);
-  std::string id(32, '0');
-  for (char &character : id)
-    character = kHex[digit(random)];
-  return id;
 }
 
 fs::path session_path(const fs::path &directory, std::string_view id) {
@@ -108,24 +99,6 @@ std::vector<Message> decode_messages(const Json &encoded) {
 }
 
 /** A uniquely reserved staging directory on the same filesystem as the destination. */
-class StagingDirectory {
-public:
-  explicit StagingDirectory(const fs::path &parent) {
-    do {
-      path_ = parent / (".saving-" + random_id());
-    } while (!fs::create_directory(path_));
-  }
-
-  ~StagingDirectory() {
-    std::error_code ignored;
-    fs::remove_all(path_, ignored);
-  }
-
-  [[nodiscard]] fs::path file() const { return path_ / "checkpoint"; }
-
-private:
-  fs::path path_;
-};
 
 } // namespace
 
@@ -212,7 +185,7 @@ Expected<SessionInfo> SessionStore::save(const ConversationSnapshot &snapshot,
       info.updated_at = std::max(info.updated_at, now);
     } else {
       do {
-        info.id = random_id();
+        info.id = detail::random_storage_id();
       } while (fs::exists(session_path(directory_, info.id)));
     }
     const auto json =
@@ -226,7 +199,7 @@ Expected<SessionInfo> SessionStore::save(const ConversationSnapshot &snapshot,
             {"context", encode_messages(snapshot.context)},
         }
             .dump(2);
-    const StagingDirectory staging(directory_);
+    const detail::StagingDirectory staging(directory_);
     const auto temporary = staging.file();
     std::ofstream output(temporary, std::ios::binary);
     output << json << '\n';

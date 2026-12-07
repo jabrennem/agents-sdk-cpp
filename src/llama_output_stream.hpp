@@ -1,12 +1,14 @@
 #pragma once
 
-#include "agents_sdk/types.hpp"
+#include "agents_sdk/model.hpp"
 
 #include <algorithm>
 #include <span>
 #include <string_view>
 
 namespace agents_sdk::detail {
+
+Expected<GenerationResponse> parse_llama_response(const std::string &text);
 
 // Split the optional leading reasoning block across arbitrary token-piece boundaries.
 // The template metadata and callback must outlive the stream.

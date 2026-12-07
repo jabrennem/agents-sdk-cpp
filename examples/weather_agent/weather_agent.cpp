@@ -1,3 +1,5 @@
+#include <charconv>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
@@ -172,7 +174,20 @@ agents_sdk::ToolResult weather_forecast_tool_handler(const agents_sdk::JsonObjec
     return {false, "Please provide a city."};
 
   // Determine the number of days for the forecast
-  const int days = params.value("days", 1);
+  std::uint64_t days = 1;
+  if (const auto count = params.find("days"); count != params.end()) {
+    if (count->is_number_integer()) {
+      days = count->get<std::uint64_t>();
+    } else if (count->is_string()) {
+      const auto &text = count->get_ref<const std::string &>();
+      const auto *end = text.data() + text.size();
+      const auto parsed = std::from_chars(text.data(), end, days);
+      if (parsed.ec != std::errc{} || parsed.ptr != end)
+        return {false, "weather_forecast days must be an integer. Omit days for today's forecast."};
+    } else {
+      return {false, "weather_forecast days must be an integer. Omit days for today's forecast."};
+    }
+  }
   if (days < 1 || days > 16)
     return {false, "weather_forecast supports between 1 and 16 days"};
 
@@ -188,7 +203,7 @@ agents_sdk::ToolResult weather_forecast_tool_handler(const agents_sdk::JsonObjec
   const auto location = geocoded.value();
 
   // Fetch the weather forecast for the location
-  auto forecast = fetch_forecast(location, days);
+  auto forecast = fetch_forecast(location, static_cast<int>(days));
   if (!forecast)
     return {false, forecast.error().message};
 
@@ -218,26 +233,18 @@ int main(int argc, char **argv) {
   });
 
   // Keep durable weather preferences and recurring locations in an inspectable Markdown store.
-  auto recent_forecasts_store = agents_sdk::MemoryStore::create({
-      .name = "weather",
+  auto user_memory = agents_sdk::FileMemoryStore::create({
+      .name = "user_memory",
       .path = "~/.weather-agent/memory",
-      .description = R"(Durable preferences and recurring weather requests.
-Save stated standing preferences immediately. In a weather request, "I'm American" is a
-cue to save Fahrenheit as the default when no explicit standing preference is already set.
-Save only the temperature unit for that cue. Do not save one-time temperature-unit requests.
-Save other durable details only when the user states them or asks you to remember them.
-Use preferences.md in the weather store. To check saved preferences, call read_memory_file
-with {"store":"weather","path":"preferences.md"}. Do this before fetching a forecast that
-needs a saved unit and when asked about saved preferences. Read the file before replacing it
-and keep unrelated entries.
-When the user also asks for a forecast, save the new preference before the forecast tool call.
-Use short Markdown bullets. When saving, emit only the tool call and confirm after it succeeds.
-Example write for a new file:
-{"tool_calls":[{"id":"save-preference","name":"write_memory_file","arguments":{"store":"weather","path":"preferences.md","content":"- Temperature unit: Fahrenheit.\n"}}]})",
+      .description = R"(Save volunteered home cities, recurring locations, and standing weather
+preferences to preferences.md in user_memory. Resolve references using the conversation.
+Use labels such as Home city, Work location, and Temperature unit. Cities or units requested
+for a single forecast apply just to that forecast.)",
   });
-  auto weather_memory = agents_sdk::MemoryManager::create({
-      .stores = {recent_forecasts_store},
-  });
+
+    auto weather_memory = agents_sdk::MemoryManager::create({
+        .stores = {user_memory},
+    });
 
   // Create a tool for fetching the weather forecast
   auto forecast_tool = agents_sdk::Tool::create(
@@ -269,15 +276,18 @@ Example write for a new file:
   auto weather_agent = agents_sdk::Agent::create({
       .model = model,
       .system_prompt =
-          "You are WeatherAgent. Answer weather questions concisely using the available tools "
-          "and durable memory when useful.",
+          "You are WeatherAgent. Give a forecast only when the user requests one and the "
+          "weather_forecast tool has returned data for that request. For a personal fact "
+          "without a forecast request, briefly acknowledge the actual memory result. For "
+          "'where I live', use the saved home city or ask for the city if it is missing.",
       .steering = steering,
       .generation = {.max_tokens = kGenerationTokens},
       .reasoning_effort = agents_sdk::ReasoningEffort::Low,
       .max_inference_turns = 6,
       .compaction = {.max_context_percent = 75.0F, .preserve_recent_turns = 1},
       .tools = {forecast_tool},
-      // .memory = weather_memory,
+      .memory = weather_memory,
+      .memory_write_mode = agents_sdk::MemoryWriteMode::DedicatedPass,
   });
 
   // Enable saved sessions when a home directory is available.

@@ -1,26 +1,9 @@
-/**
- * @file memory.hpp
- * @brief Memory management interfaces for the C++ Agents SDK.
- *
- * This file defines the interfaces and classes related to memory management
- * within the C++ Agents SDK. It includes definitions for memory entries, memory
- * stores, and the memory manager that orchestrates memory operations.
- *
- * The MemoryManager class exposes constrained Markdown file operations across
- * one or more durable memory stores.
- *
- * The MemoryStore interface allows for different implementations of memory storage,
- * enabling flexibility in how memories are persisted and retrieved.
- *
- * @note This file is part of the C++ Agents SDK project and is intended for use
- *       within that context. It relies on the nlohmann::json library for JSON
- *       handling and the Expected class for error handling.
- *
- * @see MemoryStore, MemoryManager, MemoryManagerOptions
- */
 #pragma once
 
+#include <cstddef>
+#include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -29,47 +12,49 @@
 
 namespace agents_sdk {
 
-struct MemoryStoreOptions {
+struct FileMemoryStoreOptions {
   std::string name;
   std::string path;
   std::string description;
 };
 
-// MemoryStore is an abstract base class that defines the interface for memory storage.
-class MemoryStore {
+/** Durable Markdown memory in a local directory. */
+class FileMemoryStore final {
 public:
-  static std::shared_ptr<MemoryStore> create(MemoryStoreOptions options);
-  static std::shared_ptr<MemoryStore> create(const std::string &name, const std::string &path);
-  static std::shared_ptr<MemoryStore> create(const std::string &path);
+  static std::shared_ptr<FileMemoryStore> create(FileMemoryStoreOptions options);
+  static std::shared_ptr<FileMemoryStore> create(const std::string &name, const std::string &path);
+  static std::shared_ptr<FileMemoryStore> create(const std::string &path);
 
-  virtual ~MemoryStore() = default;
-  virtual const std::string &name() const = 0;
-  virtual const std::string &description() const = 0;
+  const std::string &name() const;
+  const std::string &description() const;
   /** Reads a Markdown file from this store's restricted directory. */
-  virtual Expected<std::string> read_file(std::string_view path) const {
-    return Error{ErrorCode::ToolExecutionFailed, "memory store does not support file operations"};
-  }
+  Expected<std::string> read_file(std::string_view path) const;
   /** Creates or replaces a Markdown file in this store's restricted directory. */
-  virtual Expected<void> write_file(std::string_view path, std::string_view content) {
-    return Error{ErrorCode::ToolExecutionFailed, "memory store does not support file operations"};
-  }
+  Expected<void> write_file(std::string_view path, std::string_view content);
   /** Renames a Markdown file within this store's restricted directory. */
-  virtual Expected<void> rename_file(std::string_view from, std::string_view to) {
-    return Error{ErrorCode::ToolExecutionFailed, "memory store does not support file operations"};
-  }
+  Expected<void> rename_file(std::string_view from, std::string_view to);
   /** Deletes a Markdown file from this store's restricted directory. */
-  virtual Expected<void> delete_file(std::string_view path) {
-    return Error{ErrorCode::ToolExecutionFailed, "memory store does not support file operations"};
-  }
+  Expected<void> delete_file(std::string_view path);
   /** Lists Markdown files in this store's restricted directory. */
-  virtual Expected<std::vector<std::string>> list_files() const {
-    return Error{ErrorCode::ToolExecutionFailed, "memory store does not support file operations"};
-  }
+  Expected<std::vector<std::string>> list_files() const;
+
+private:
+  friend class MemoryManager;
+  explicit FileMemoryStore(FileMemoryStoreOptions options);
+  Expected<std::filesystem::path> safe_path(std::string_view filename) const;
+  Expected<std::string> read_file(std::string_view filename, std::optional<std::size_t> max_bytes) const;
+  Expected<void> upsert_entry(std::string_view filename, std::string_view label, std::string_view value);
+
+  std::string name_;
+  std::string description_;
+  std::filesystem::path directory_;
 };
 
 struct MemoryManagerOptions {
-  std::vector<std::shared_ptr<MemoryStore>> stores;
+  std::vector<std::shared_ptr<FileMemoryStore>> stores;
   bool file_tools_enabled{true};
+  /** Startup context budget shared among stores. Zero disables automatic loading. */
+  std::size_t startup_context_max_bytes{8 * 1024};
 };
 
 // MemoryManager orchestrates memory operations across multiple memory stores.
@@ -79,9 +64,11 @@ public:
 
   explicit MemoryManager(MemoryManagerOptions options = {});
 
-  MemoryManager &add_store(std::shared_ptr<MemoryStore> store);
+  MemoryManager &add_store(std::shared_ptr<FileMemoryStore> store);
   bool file_tools_enabled() const;
-  const std::vector<std::shared_ptr<MemoryStore>> &stores() const;
+  const std::vector<std::shared_ptr<FileMemoryStore>> &stores() const;
+  /** Loads complete files that fit in the startup context budget. */
+  [[nodiscard]] std::string startup_context() const;
 
   Expected<std::string> read_file(std::string_view path, const std::string &store = {}) const;
   Expected<void> write_file(std::string_view path, std::string_view content,
@@ -91,6 +78,9 @@ public:
   Expected<void> delete_file(std::string_view path, const std::string &store = {});
 
 private:
+  friend class Conversation;
+  Expected<void> upsert_entry(std::string_view path, std::string_view label, std::string_view value,
+                              const std::string &store);
   MemoryManagerOptions options_;
 };
 

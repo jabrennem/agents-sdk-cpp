@@ -51,6 +51,11 @@ private:
     std::chrono::milliseconds elapsed;
   };
 
+  struct MemoryActivity {
+    std::string detail;
+    bool saved;
+  };
+
   explicit TerminalHarness(TerminalHarnessOptions options);
   Expected<RunResult> invoke(std::string_view prompt, std::stop_token stop_token, bool terminal);
   Expected<void> checkpoint(const Conversation &conversation);
@@ -70,6 +75,7 @@ private:
   std::optional<std::string> session_id_;
   std::optional<std::string> last_prompt_;
   std::vector<ToolActivity> last_activity_;
+  std::optional<MemoryActivity> last_memory_activity_;
   std::vector<std::chrono::milliseconds> last_model_times_;
   std::size_t next_thinking_frame_{};
 };

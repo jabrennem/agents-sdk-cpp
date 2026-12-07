@@ -55,6 +55,14 @@ Configure an `Agent` with your model and tools, then start a `Conversation` for 
 
 [Agent, Conversation, and Tool](include/agents_sdk/agent.hpp) · [TerminalHarness](include/agents_sdk/terminal_harness.hpp) · [Model interface](include/agents_sdk/model.hpp)
 
+## Durable memory
+
+Create a `FileMemoryStore` for a local Markdown directory, register it with a `MemoryManager`, and set `AgentOptions::memory`. The SDK loads saved memory into context when a conversation starts, clears, or resumes. The files are read again on resume so the conversation sees current memory.
+
+The startup budget defaults to 8 KiB, split among the registered stores. Within each store, the SDK loads complete `.md` files in filename order and skips files that exceed the remaining budget. `MemoryManagerOptions::startup_context_max_bytes` controls the budget. When file tools are enabled, the SDK presents each store description once in the initial context. Use the description to tell the model which facts the store should hold and which file to use. [File memory API](include/agents_sdk/memory.hpp)
+
+`AgentOptions::memory_write_mode` defaults to `MemoryWriteMode::ToolDriven`, where the main model chooses when to call memory tools. Set it to `MemoryWriteMode::DedicatedPass` to let a separate model call propose one labeled Markdown entry per turn. The SDK checks that the proposal quotes the latest user message, then inserts or replaces the entry while preserving unrelated text. If the saved fact covers the full message, the SDK returns a save receipt. Otherwise, the main agent continues with the save result in context and read-only built-in memory tools.
+
 ## Build options
 
 `./build.sh` builds the SDK in Release mode. Use `./build.sh --test` to build and run the tests. For a faster test build without llama.cpp, use a separate directory.

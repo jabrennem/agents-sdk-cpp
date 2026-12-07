@@ -35,6 +35,24 @@ GenerationRequest request_for(const std::vector<Message> &messages) {
 
 } // namespace
 
+TEST_CASE("Llama extracts a leading tool-call envelope followed by prose", "[llama-stream]") {
+  const std::string envelope =
+      R"({"tool_calls":[{"id":"save","name":"write_memory_file","arguments":{"path":"preferences.md","content":"- Home city: Myrtle Beach, SC\n"}}]})";
+  const auto response = detail::parse_llama_response(" \n" + envelope + " I saved that.");
+  REQUIRE(response);
+  REQUIRE(response.value().tool_calls.size() == 1);
+  CHECK(response.value().tool_calls.front().name == "write_memory_file");
+  CHECK(response.value().tool_calls.front().arguments_json.find("Myrtle Beach, SC") !=
+        std::string::npos);
+  CHECK(response.value().content.find("I saved that.") == std::string::npos);
+
+  const std::string text = R"({"city":"Myrtle Beach"} is a JSON example.)";
+  const auto ordinary = detail::parse_llama_response(text);
+  REQUIRE(ordinary);
+  CHECK(ordinary.value().tool_calls.empty());
+  CHECK(ordinary.value().content == text);
+}
+
 TEST_CASE("Llama reasoning stays separate from visible tool calls", "[llama-stream]") {
   const std::vector<std::string> closings{"</think>"};
   const std::string tool_json = R"({"tool_calls":[{"name":"example","arguments":{}}]})";

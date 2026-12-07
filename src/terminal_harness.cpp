@@ -476,6 +476,7 @@ Expected<RunResult> TerminalHarness::invoke(std::string_view prompt, std::stop_t
     markdown.emplace(*output, color, std::min<std::size_t>(terminal_dimensions().columns, 78));
 
   last_activity_.clear();
+  last_memory_activity_.reset();
   last_model_times_.clear();
   std::optional<Clock::time_point> tool_started_at;
   std::size_t summarized = 0;
@@ -604,6 +605,17 @@ Expected<RunResult> TerminalHarness::invoke(std::string_view prompt, std::stop_t
         }
         status.think();
         break;
+      case EventType::MemorySaved:
+      case EventType::MemorySaveFailed:
+        status.clear();
+        last_memory_activity_ = MemoryActivity{event.text, event.type == EventType::MemorySaved};
+        if (event.type == EventType::MemorySaved)
+          write_colored(options_, kMuted, "Memory saved: ", detail::terminal_text(event.text));
+        else
+          write_colored(options_, kError, "Memory save failed: ", detail::terminal_text(event.text));
+        *output << '\n' << std::flush;
+        status.think();
+        break;
       case EventType::CompactionStarted:
         if (options_.compaction) {
           finish_answer();
@@ -701,6 +713,7 @@ void TerminalHarness::new_session() {
   session_id_.reset();
   last_prompt_.reset();
   last_activity_.clear();
+  last_memory_activity_.reset();
   last_model_times_.clear();
 }
 
@@ -717,6 +730,7 @@ Expected<void> TerminalHarness::resume_session(std::string_view id) {
   session_id_ = std::move(saved.value().info.id);
   last_prompt_.reset();
   last_activity_.clear();
+  last_memory_activity_.reset();
   last_model_times_.clear();
   return {};
 }
@@ -840,9 +854,13 @@ void TerminalHarness::print_activity() const {
   std::size_t pass = 0;
   for (const auto elapsed : last_model_times_)
     *output << "Model pass " << ++pass << "  " << format_elapsed(elapsed) << '\n';
-  if (last_activity_.empty()) {
+  if (last_memory_activity_) {
+    const auto &memory = *last_memory_activity_;
+    write_colored(options_, memory.saved ? kSuccess : kError,
+                  memory.saved ? "Memory saved: " : "Memory save failed: ",
+                  detail::terminal_text(memory.detail)) << '\n';
+  } else if (last_activity_.empty()) {
     *output << "No tool calls in the last turn.\n";
-    return;
   }
   for (const auto &activity : last_activity_) {
     write_colored(options_, activity.error ? kError : kSuccess,

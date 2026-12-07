@@ -27,6 +27,7 @@
 #include <llama.h>
 #include <log.h>
 #include <nlohmann/json.hpp>
+#include <sstream>
 
 // The llama.cpp library is used for inference with GGUF models. It provides
 // functions for model loading, tokenization, and generation.
@@ -120,20 +121,17 @@ const char *reasoning_effort_name(const ReasoningEffort effort) {
   return "none";
 }
 
-/** Returns the model-facing tool and memory instructions. */
+/** Returns the model-facing tool definitions and response format. */
 std::string tool_protocol(const std::span<const ToolDefinition> tools) {
   if (tools.empty())
     return {};
   nlohmann::json definitions = nlohmann::json::array();
-  bool has_memory_tool = false;
   for (const ToolDefinition &tool : tools) {
     nlohmann::json parameters = nlohmann::json::object();
     try {
       parameters = nlohmann::json::parse(tool.parameters_json);
     } catch (...) {
     }
-    has_memory_tool = has_memory_tool || tool.name.find("memory") != std::string::npos
-                      || tool.description.find("memory") != std::string::npos;
     definitions.push_back(
         {{"name", tool.name}, {"description", tool.description}, {"parameters", parameters}}
     );
@@ -141,19 +139,6 @@ std::string tool_protocol(const std::span<const ToolDefinition> tools) {
 
   std::string protocol =
       "\n\n<tools>\nAvailable tools (JSON): " + definitions.dump() + "\n</tools>\n";
-  if (has_memory_tool) {
-    protocol += R"(<memory_policy>
-Use durable memory selectively. Automatically save stable facts the user volunteers about
-themselves, including their preferences, identity, recurring context, and standing instructions,
-when those facts are likely to improve a future conversation. Also save information when the
-user explicitly asks you to remember it. Do not save one-off requests, temporary forecasts,
-current conditions, or facts that are only useful for the current task. When in doubt, do not
-save. Before updating an existing memory file, read it first and write back the complete merged
-Markdown document so existing memories are preserved. Prefer MEMORY.md unless a more specific
-Markdown file is clearly appropriate.
-</memory_policy>
-)";
-  }
   protocol += R"(<response_protocol>
 When a tool is needed, respond with only JSON in this shape:
 {"tool_calls":[{"id":"unique-id","name":"tool-name","arguments":{}}]}
@@ -330,18 +315,31 @@ Expected<PreparedPrompt> prepare_prompt(
   };
 }
 
-/** Parses the model's output text to extract tool calls and content. */
-Expected<GenerationResponse> parse_response(const std::string &text) {
+} // namespace
+
+Expected<GenerationResponse> detail::parse_llama_response(const std::string &text) {
   try {
     nlohmann::json parsed;
     std::string tool_call_text;
 
-    // Accept a complete JSON response or a tool-call object after visible prose.
+    // Accept a complete JSON response or a tool-call object with stray prose.
     try {
       parsed = nlohmann::json::parse(text);
       tool_call_text = text;
     } catch (const nlohmann::json::parse_error &) {
-      for (std::size_t offset = text.find('{'); offset != std::string::npos;
+      const auto first = text.find_first_not_of(" \t\r\n");
+      if (first != std::string::npos && text[first] == '{') {
+        try {
+          // Stream extraction stops at the end of the leading JSON value.
+          std::istringstream input(text);
+          input >> parsed;
+          if (parsed.contains("tool_calls") && parsed.at("tool_calls").is_array())
+            tool_call_text = parsed.dump();
+        } catch (const nlohmann::json::parse_error &) {
+          // Fall back to looking for an envelope after the surrounding text.
+        }
+      }
+      for (std::size_t offset = text.find('{'); tool_call_text.empty() && offset != std::string::npos;
            offset = text.find('{', offset + 1)) {
         try {
           auto candidate = nlohmann::json::parse(text.substr(offset));
@@ -384,8 +382,6 @@ Expected<GenerationResponse> parse_response(const std::string &text) {
     return make_unexpected(Error{ErrorCode::InvalidModelOutput, exception.what()});
   }
 }
-
-} // namespace
 
 // Internal implementation details for LlamaCppModel.
 struct LlamaCppModel::Impl {
@@ -633,7 +629,7 @@ Expected<GenerationResponse> LlamaCppModel::generate(
   }
 
   stream.finish();
-  auto response = parse_response(stream.visible());
+  auto response = detail::parse_llama_response(stream.visible());
   if (!response)
     return response;
   if (response.value().tool_calls.empty())

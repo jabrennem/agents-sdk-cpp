@@ -104,7 +104,9 @@ enum class EventType {
   CompactionStarted,
   CompactionCompleted,
   Completed,
-  Error
+  Error,
+  MemorySaved,
+  MemorySaveFailed
 };
 
 /** Represents an event during inference. */
